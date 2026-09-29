@@ -1,0 +1,43 @@
+rules_version = '2';
+
+// Firebase 콘솔 > Firestore Database > 규칙 탭에 붙여넣어 게시하세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isMember(roomId) {
+      return exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid));
+    }
+
+    match /rooms/{roomId} {
+      allow read: if signedIn();
+
+      // 방 생성: 6자리 방 코드 문서 ID + 본인을 방장으로 지정한 경우만
+      allow create: if signedIn()
+        && roomId.matches('^[A-Z0-9]{6}$')
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 30;
+
+      // 방 수정: 참가자만, 그리고 공동 타이머 필드만 변경 가능
+      allow update: if signedIn()
+        && isMember(roomId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['timer']);
+
+      match /members/{uid} {
+        allow read: if signedIn();
+
+        // 참가자 문서는 본인만 작성/수정/삭제 (존재하는 방에만 입장 가능)
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() <= 12;
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+    }
+  }
+}
