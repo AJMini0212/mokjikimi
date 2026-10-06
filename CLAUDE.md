@@ -33,4 +33,5 @@ Architecture rules:
 - Tailwind v4 is set up CSS-first: there's no tailwind.config, and theme tokens go in `app/globals.css` (`@theme`).
 - UI design (light green "새싹" theme) was ported from the Vite prototype in `mokjikimiweb/`. Styling uses semantic classes defined in `app/globals.css` (e.g. `.entry-panel`, `.primary-button`, `.field`) — reuse/extend those rather than adding long Tailwind utility strings. `mokjikimiweb/` is reference-only (excluded from tsc/eslint); don't edit or import from it.
 - MediaPipe, webcam, canvas and WebAudio code is browser-only. It must live in `"use client"` components/hooks, and `@mediapipe/tasks-vision` is loaded with a dynamic `import()` inside effects.
-- The MediaPipe WASM CDN URL in `hooks/usePostureDetection.ts` must match the installed `@mediapipe/tasks-vision` version. The pose model is fetched from storage.googleapis.com at runtime.
+- The MediaPipe WASM CDN URL in `hooks/usePostureDetection.ts` must match the installed `@mediapipe/tasks-vision` version (pinned exactly in package.json). The pose model is fetched from storage.googleapis.com at runtime.
+- Posture score is relative to a per-user calibrated baseline (stored in localStorage) because laptop webcams sit low and skew absolute values; `DEFAULT_BASELINE` is only the uncalibrated fallback. Don't reintroduce absolute thresholds.
