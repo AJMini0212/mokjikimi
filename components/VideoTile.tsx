@@ -55,7 +55,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
 
   let placeholder: ReactNode = null
   if (!showVideo) {
-    if (!isMe && cameraOn && peerState === 'failed') placeholder = <span className="tile-message"><Icon name="info" size={15} />영상 연결에 실패했어요<br />네트워크가 P2P 연결을 막고 있을 수 있어요</span>
+    if (!isMe && cameraOn && peerState === 'failed') placeholder = <span className="tile-message"><Icon name="info" size={15} />영상 연결이 잘 되지 않아요<br />다시 연결을 시도하고 있어요</span>
     else if (!isMe && cameraOn) placeholder = <span className="tile-message">영상 연결 중…</span>
     else placeholder = snapshotUrl
       ? <SnapshotImage src={snapshotUrl} nickname={nickname} />
