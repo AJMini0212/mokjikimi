@@ -17,6 +17,10 @@ const STATE_UPDATE_INTERVAL_MS = 200;
 const CALIBRATION_DURATION_MS = 3000;
 const CALIBRATION_MIN_SAMPLES = 10;
 
+// 공유용 스냅샷 썸네일 크기와 JPEG 품질 (Firestore 문서에 넣을 수 있도록 작게)
+const SNAPSHOT_WIDTH = 240;
+const SNAPSHOT_JPEG_QUALITY = 0.72;
+
 // MediaPipe Landmark 및 분석 결과 타입 정의
 export interface Landmark {
   x: number;
@@ -44,6 +48,7 @@ interface UsePostureDetectionOptions {
 interface UsePostureDetectionReturn {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  stream: MediaStream | null; // 켜진 카메라 스트림 (영상 공유에 사용)
   landmarks: Landmark[] | null;
   metrics: PostureMetrics | null;
   isModelLoading: boolean;
@@ -58,6 +63,7 @@ interface UsePostureDetectionReturn {
   calibrationProgress: number; // 0 ~ 1
   calibrate: () => void; // 지금 자세를 "바른 자세" 기준으로 측정
   clearCalibration: () => void;
+  captureSnapshot: () => string | null; // 현재 화면(영상 + 필터 오버레이)을 JPEG data URL 로 캡처
 }
 
 // ----------------------------------------------------
@@ -430,6 +436,7 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
   const [isDetecting, setIsDetecting] = useState(false);
   const [isSlouching, setIsSlouching] = useState(false); // 거북목 상태
   const [error, setError] = useState<string | null>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
   const [isCalibrating, setIsCalibrating] = useState(false);
   const [calibrationProgress, setCalibrationProgress] = useState(0);
 
@@ -592,6 +599,7 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+    setStream(null);
 
     if (videoRef.current) {
       videoRef.current.srcObject = null;
@@ -646,6 +654,7 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
       video.srcObject = stream;
       video.setAttribute("playsinline", "true");
       await video.play();
+      setStream(stream);
       setIsDetecting(true);
       startDetectionLoop(landmarker);
     } catch (err) {
@@ -680,6 +689,31 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
   const clearCalibration = useCallback(() => saveBaseline(null), []);
 
   // ----------------------------------------------------
+  // 6-1. 스냅샷 캡처: 화면에 보이는 그대로(거울 모드 포함) 영상과 필터를 합성
+  // ----------------------------------------------------
+  const captureSnapshot = useCallback((): string | null => {
+    const video = videoRef.current;
+    const overlay = canvasRef.current;
+    if (!video || !overlay || !streamRef.current || video.videoWidth === 0) return null;
+
+    const width = SNAPSHOT_WIDTH;
+    const height = Math.round((video.videoHeight * width) / video.videoWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    if (mirrored) {
+      ctx.translate(width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, 0, 0, width, height);
+    ctx.drawImage(overlay, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", SNAPSHOT_JPEG_QUALITY);
+  }, [mirrored]);
+
+  // ----------------------------------------------------
   // 7. 언마운트 시 카메라 정지 및 MediaPipe 모델 메모리 해제
   // ----------------------------------------------------
   useEffect(() => {
@@ -699,6 +733,7 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
   return {
     videoRef,
     canvasRef,
+    stream,
     landmarks,
     metrics,
     isModelLoading,
@@ -713,5 +748,6 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
     calibrationProgress,
     calibrate,
     clearCalibration,
+    captureSnapshot,
   };
 }

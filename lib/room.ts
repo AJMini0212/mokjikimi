@@ -16,6 +16,9 @@ import { getDb } from "@/lib/firebase";
 // Firestore 데이터 구조
 //   rooms/{roomId}                 : 방 정보 + 공동 타이머 상태 (roomId = 6자리 방 코드)
 //   rooms/{roomId}/members/{uid}   : 참가자 닉네임, 자세 상태, 접속 heartbeat
+//   rooms/{roomId}/signals/{id}    : WebRTC 연결 정보(offer/answer/ICE) 전달용 우편함 (처리 후 삭제)
+//   rooms/{roomId}/snapshots/{uid} : 공유를 켠 참가자의 최근 자세 스냅샷 (작은 JPEG 썸네일)
+//     → 이미지는 heartbeat 마다 다시 받지 않도록 members 와 분리해 저장합니다.
 // ----------------------------------------------------
 export type TimerMode = "work" | "break";
 export type PostureStatus = "perfect" | "warning" | "danger";
@@ -44,6 +47,8 @@ export interface Member {
   uid: string;
   nickname: string;
   posture: PostureStatus | null; // null = 카메라 꺼짐
+  cameraOn: boolean; // 캠 영상을 공유 중인지
+  rtcSession: string | null; // 접속(페이지 로드)마다 새로 만드는 ID. 바뀌면 영상 연결을 새로 맺음
   joinedAt: Timestamp | null;
   lastSeen: Timestamp | null;
 }
@@ -127,21 +132,50 @@ export async function roomExists(code: string): Promise<boolean> {
   return (await getDoc(roomRef(code))).exists();
 }
 
-export async function joinRoom(roomId: string, uid: string, nickname: string) {
+export async function joinRoom(roomId: string, uid: string, nickname: string, rtcSession: string) {
   await setDoc(memberRef(roomId, uid), {
     nickname,
     posture: null,
+    cameraOn: false,
+    rtcSession,
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
   });
 }
 
 export async function leaveRoom(roomId: string, uid: string) {
-  await deleteDoc(memberRef(roomId, uid));
+  await Promise.all([deleteDoc(memberRef(roomId, uid)), deleteDoc(snapshotRef(roomId, uid))]);
 }
 
 export async function sendHeartbeat(roomId: string, uid: string) {
   await updateDoc(memberRef(roomId, uid), { lastSeen: serverTimestamp() });
+}
+
+// ----------------------------------------------------
+// 자세 스냅샷 (Firestore 에 data URL 썸네일로 저장, 크기 제한은 firestore.rules 에서도 강제)
+// ----------------------------------------------------
+export const SNAPSHOT_MAX_DATA_URL_LENGTH = 100_000; // 약 75KB
+
+export interface Snapshot {
+  uid: string;
+  image: string; // data:image/jpeg;base64,...
+  capturedAt: Timestamp | null;
+}
+
+const snapshotRef = (roomId: string, uid: string) => doc(getDb(), "rooms", roomId, "snapshots", uid);
+export const snapshotsCol = (roomId: string) => collection(getDb(), "rooms", roomId, "snapshots");
+
+export async function shareSnapshot(roomId: string, uid: string, image: string) {
+  if (image.length > SNAPSHOT_MAX_DATA_URL_LENGTH) throw new Error("스냅샷 이미지가 너무 큽니다.");
+  await setDoc(snapshotRef(roomId, uid), { image, capturedAt: serverTimestamp() });
+}
+
+export async function deleteSnapshot(roomId: string, uid: string) {
+  await deleteDoc(snapshotRef(roomId, uid));
+}
+
+export async function updateCameraOn(roomId: string, uid: string, cameraOn: boolean) {
+  await updateDoc(memberRef(roomId, uid), { cameraOn });
 }
 
 export async function updatePosture(roomId: string, uid: string, posture: PostureStatus | null) {

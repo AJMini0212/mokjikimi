@@ -9,6 +9,7 @@ import {
   membersCol,
   roomRef,
   sendHeartbeat,
+  snapshotsCol,
   type Member,
   type Room,
 } from "@/lib/room";
@@ -19,12 +20,18 @@ import {
 export function useStudyRoom(roomId: string, uid: string | null, nickname: string) {
   const [room, setRoom] = useState<Room | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  // uid → 공유된 스냅샷 data URL
+  const [snapshots, setSnapshots] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 로컬 시계와 서버 시계의 차이(ms). 서버 시각 ≈ Date.now() + serverOffsetMs
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const heartbeatSentAtRef = useRef<number | null>(null);
+  // 이번 접속의 고유 ID (새로고침하면 바뀜) → 다른 참가자가 영상 연결을 새로 맺는 기준
+  const [rtcSession] = useState(() => crypto.randomUUID());
+  // 내 참가자 문서가 서버에 저장 완료됐는지 (보안 규칙상 참가자만 신호·타이머를 쓸 수 있음)
+  const [isJoined, setIsJoined] = useState(false);
 
   const roomExists = room !== null;
 
@@ -83,6 +90,23 @@ export function useStudyRoom(roomId: string, uid: string | null, nickname: strin
     );
   }, [roomId, uid]);
 
+  // 2-1. 공유된 자세 스냅샷 구독
+  useEffect(() => {
+    if (!uid) return;
+    return onSnapshot(
+      snapshotsCol(roomId),
+      (snap) => {
+        const next: Record<string, string> = {};
+        snap.docs.forEach((d) => {
+          const image = d.get("image");
+          if (typeof image === "string") next[d.id] = image;
+        });
+        setSnapshots(next);
+      },
+      (err) => console.error("스냅샷 구독 실패:", err)
+    );
+  }, [roomId, uid]);
+
   // 3. 입장 → heartbeat 주기 전송 → 퇴장 시 참가자 문서 삭제
   useEffect(() => {
     if (!uid || !nickname || !roomExists) return;
@@ -94,7 +118,9 @@ export function useStudyRoom(roomId: string, uid: string | null, nickname: strin
     };
 
     heartbeatSentAtRef.current = Date.now();
-    joinRoom(roomId, uid, nickname).catch((err) => {
+    joinRoom(roomId, uid, nickname, rtcSession).then(() => {
+      if (!cancelled) setIsJoined(true);
+    }).catch((err) => {
       console.error("스터디룸 입장 실패:", err);
       if (!cancelled) setError("스터디룸 입장에 실패했습니다.");
     });
@@ -108,11 +134,12 @@ export function useStudyRoom(roomId: string, uid: string | null, nickname: strin
 
     return () => {
       cancelled = true;
+      setIsJoined(false);
       clearInterval(intervalId);
       window.removeEventListener("pagehide", handlePageHide);
       leaveRoom(roomId, uid).catch(() => {});
     };
-  }, [roomId, uid, nickname, roomExists]);
+  }, [roomId, uid, nickname, roomExists, rtcSession]);
 
-  return { room, members, isLoading: isLoading && !!uid, notFound, error, serverOffsetMs };
+  return { room, members, snapshots, rtcSession, isJoined, isLoading: isLoading && !!uid, notFound, error, serverOffsetMs };
 }

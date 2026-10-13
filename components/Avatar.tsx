@@ -13,3 +13,12 @@ export function Avatar({ kind = 'sprout' }: { kind?: AvatarKind }) {
     {kind === 'cat' && <path d="m19 57-11-3m11 11L8 68m73-11 11-3m-11 11 11 3" stroke="#78868c" strokeWidth="2" />}
   </svg>
 }
+
+const AVATARS: AvatarKind[] = ['sprout', 'bear', 'cat', 'bunny']
+
+// uid 로 아바타를 고정 배정해 모든 참가자 화면에서 같은 캐릭터로 보이게 합니다.
+export function avatarFor(id: string): AvatarKind {
+  let hash = 0
+  for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) | 0
+  return AVATARS[Math.abs(hash) % AVATARS.length]
+}

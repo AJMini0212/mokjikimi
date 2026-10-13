@@ -38,6 +38,38 @@ service cloud.firestore {
           && request.resource.data.nickname.size() <= 12;
         allow delete: if signedIn() && request.auth.uid == uid;
       }
+
+      // WebRTC 연결 신호: 참가자만 보낼 수 있고, 받는 사람만 읽기. 주고받은 당사자가 삭제
+      match /signals/{signalId} {
+        allow read: if signedIn() && resource.data.to == request.auth.uid;
+        allow create: if signedIn()
+          && isMember(roomId)
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.keys().hasOnly(['from', 'to', 'fromSession', 'toSession', 'connId', 'type', 'payload', 'createdAt'])
+          && request.resource.data.type in ['offer', 'answer', 'candidate']
+          && request.resource.data.payload is string
+          && request.resource.data.payload.size() <= 20000;
+        allow delete: if signedIn()
+          && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      }
+
+      // 자세 스냅샷: 본인만 작성/삭제, 작은 JPEG data URL 만 허용 (약 75KB 이하)
+      match /snapshots/{uid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && isMember(roomId)
+          && request.resource.data.keys().hasOnly(['image', 'capturedAt'])
+          && request.resource.data.image is string
+          && request.resource.data.image.size() <= 100000
+          && request.resource.data.image.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$');
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+    }
+
+    // 개인 자세 기록 (대시보드): 본인만 읽고 쓰기
+    match /users/{uid}/daily/{day} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
     }
   }
 }

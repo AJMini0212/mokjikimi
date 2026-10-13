@@ -6,26 +6,29 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/Icon'
 import { TimerPanel } from '@/components/TimerPanel'
-import { ParticipantCard, type ParticipantStatus, type ParticipantView } from '@/components/ParticipantCard'
-import { PostureCamera } from '@/components/PostureCamera'
+import { VideoTile, type ParticipantStatus } from '@/components/VideoTile'
+import { PosturePanel } from '@/components/PosturePanel'
 import { FirebaseSetupNotice } from '@/components/FirebaseSetupNotice'
 import { isFirebaseConfigured } from '@/lib/firebase'
-import { ONLINE_THRESHOLD_MS, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
+import { ONLINE_THRESHOLD_MS, deleteSnapshot, shareSnapshot, updateCameraOn, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
 import { useAnonymousUser } from '@/hooks/useAnonymousUser'
 import { useNickname } from '@/hooks/useNickname'
 import { useStudyRoom } from '@/hooks/useStudyRoom'
 import { useSharedTimer } from '@/hooks/useSharedTimer'
+import { usePostureStats } from '@/hooks/usePostureStats'
+import { usePostureDetection } from '@/hooks/usePostureDetection'
+import { usePostureReporter } from '@/hooks/usePostureReporter'
+import { useMeshVideo } from '@/hooks/useMeshVideo'
 
 // heartbeat 가 이 시간 이상 끊긴 참가자는 목록에서 숨깁니다 (ONLINE_THRESHOLD_MS ~ 이 값 사이는 '자리 비움')
 const HIDE_AFTER_MS = 10 * 60_000
 
-function toParticipant(member: Member, room: Room, serverNow: number, isMe: boolean): ParticipantView | null {
+// 참가자 상태: 접속이 끊긴 지 오래면 '자리 비움', 아니면 공동 타이머 상태를 따름
+function memberStatus(member: Member, room: Room, serverNow: number, isMe: boolean): ParticipantStatus | null {
   const idleMs = member.lastSeen ? serverNow - member.lastSeen.toMillis() : 0
   if (!isMe && idleMs > HIDE_AFTER_MS) return null
-  const status: ParticipantStatus = !isMe && idleMs > ONLINE_THRESHOLD_MS
-    ? 'away'
-    : room.timer.status === 'running' ? (room.timer.mode === 'work' ? 'focus' : 'break') : 'ready'
-  return { id: member.uid, nickname: member.nickname, status, posture: status === 'away' ? null : member.posture }
+  if (!isMe && idleMs > ONLINE_THRESHOLD_MS) return 'away'
+  return room.timer.status === 'running' ? (room.timer.mode === 'work' ? 'focus' : 'break') : 'ready'
 }
 
 export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
@@ -35,11 +38,28 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const [nickname, setNickname] = useNickname()
   const uid = user?.uid ?? null
 
-  const { room, members, isLoading, notFound, error, serverOffsetMs } = useStudyRoom(roomId, uid, nickname)
+  const { room, members, snapshots, rtcSession, isJoined, isLoading, notFound, error, serverOffsetMs } = useStudyRoom(roomId, uid, nickname)
   const { remainingMs, serverNow } = useSharedTimer(room, serverOffsetMs)
   const [copied, setCopied] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const isRoomReady = room !== null
+  const isFocusing = room?.timer.status === 'running' && room.timer.mode === 'work'
+  const { recordScore, recordSlouch, recordSnapshot } = usePostureStats(isRoomReady ? uid : null, isFocusing)
+  // 스냅샷 공유는 사용자가 직접 켜야 함 (입장할 때마다 꺼진 상태로 시작)
+  const [shareSnapshots, setShareSnapshots] = useState(false)
+
+  // 내 카메라 + 자세 감지, 참가자끼리 캠 영상 공유 (P2P)
+  const detection = usePostureDetection()
+  const localTrack = detection.stream?.getVideoTracks()[0] ?? null
+  const { remoteStreams, peerStates } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined)
+  const myMember = members.find((m) => m.uid === uid)
+  const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
+
+  // 카메라 켜짐 여부를 방에 알림 (다른 참가자 화면에서 내 영상 표시 여부 결정)
+  useEffect(() => {
+    if (!uid || !myMember || isMyCameraSynced) return
+    updateCameraOn(roomId, uid, detection.isDetecting).catch((err) => console.error('카메라 상태 동기화 실패:', err))
+  }, [roomId, uid, myMember, isMyCameraSynced, detection.isDetecting])
 
   useEffect(() => { if (isRoomReady) heading.current?.focus() }, [isRoomReady])
 
@@ -47,9 +67,37 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const lastPostureRef = useRef<PostureStatus | null>(null)
   const handlePostureChange = useCallback((posture: PostureStatus | null) => {
     if (!uid || !isRoomReady || lastPostureRef.current === posture) return
+    if (posture === 'danger') recordSlouch()
     lastPostureRef.current = posture
     updatePosture(roomId, uid, posture).catch((err) => console.error('자세 상태 동기화 실패:', err))
-  }, [roomId, uid, isRoomReady])
+  }, [roomId, uid, isRoomReady, recordSlouch])
+
+  const handleSnapshot = useCallback((image: string) => {
+    if (!uid) return
+    recordSnapshot()
+    shareSnapshot(roomId, uid, image).catch((err) => console.error('스냅샷 공유 실패:', err))
+  }, [roomId, uid, recordSnapshot])
+
+  const handleDeleteSnapshot = useCallback(() => {
+    if (!uid) return
+    deleteSnapshot(roomId, uid).catch((err) => console.error('스냅샷 삭제 실패:', err))
+  }, [roomId, uid])
+
+  // 공유를 끄면 이미 올린 스냅샷도 함께 지움
+  const handleShareSnapshotsChange = useCallback((enabled: boolean) => {
+    setShareSnapshots(enabled)
+    if (!enabled) handleDeleteSnapshot()
+  }, [handleDeleteSnapshot])
+
+  usePostureReporter({
+    metrics: detection.metrics,
+    isMeasuring: detection.isDetecting && !detection.isCalibrating,
+    captureSnapshot: detection.captureSnapshot,
+    shareSnapshots,
+    onPostureChange: handlePostureChange,
+    onScoreSample: recordScore,
+    onSnapshot: handleSnapshot,
+  })
 
   async function copyInviteLink() {
     try {
@@ -74,36 +122,39 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     return <StatePanel title="방을 찾을 수 없어요" description="코드가 올바른지, 방이 아직 있는지 확인해 주세요."><BackToLobby /></StatePanel>
   }
 
-  const me = members.find((m) => m.uid === uid)
-  const others = members.filter((m) => m.uid !== uid)
-  const myCard = me && toParticipant(me, room, serverNow, true)
-  const otherCards = others.map((m) => toParticipant(m, room, serverNow, false)).filter((p): p is ParticipantView => p !== null)
-  const onlineCount = (myCard ? 1 : 0) + otherCards.filter((p) => p.status !== 'away').length
+  const tiles = members
+    .map((m) => ({ member: m, isMe: m.uid === uid, status: memberStatus(m, room, serverNow, m.uid === uid) }))
+    .filter((t): t is { member: Member; isMe: boolean; status: ParticipantStatus } => t.status !== null)
+    .sort((a, b) => Number(b.isMe) - Number(a.isMe)) // 내 타일을 맨 앞에
+  const onlineCount = tiles.filter((t) => t.status !== 'away').length
+  const gridSize = tiles.length <= 1 ? 1 : tiles.length <= 4 ? 2 : 3
 
-  return <main id="main-content" className="room-main">
-    <div className="room-breadcrumb">나의 공간 <span>/</span> 스터디룸</div>
-    <div className="room-title-row">
+  return <main id="main-content" className="room-main room-stage">
+    <div className="stage-header">
       <div className="min-w-0">
-        <div className="room-title"><span className="room-symbol"><Icon name="book" size={24} /></span><h1 ref={heading} tabIndex={-1}>{room.name}</h1></div>
-        <div className="room-meta"><span>방 코드 <strong>{room.id}</strong></span><span className="meta-divider" /><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>
+        <div className="room-title"><span className="room-symbol"><Icon name="book" size={22} /></span><h1 ref={heading} tabIndex={-1}>{room.name}</h1></div>
+        <div className="room-meta"><span>방 코드 <strong>{room.id}</strong></span><span className="meta-divider" /><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button><span className="meta-divider" /><span><Icon name="users" size={13} /> 지금 {onlineCount}명</span></div>
       </div>
       <button className="leave-button" onClick={() => router.push('/')}><Icon name="door" size={17} />방 나가기</button>
     </div>
-    <div className="study-grid">
-      <div className="timer-column">
-        <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
-        <PostureCamera onPostureChange={handlePostureChange} />
-        <div className="gentle-tip"><span className="tip-icon"><Icon name="leaf" size={21} /></span><div><strong>집중하는 동안, 나도 챙겨요.</strong><p>어깨는 가볍게 펴고, 화면은 눈높이에 맞춰 보세요.</p></div><span className="tip-decoration" aria-hidden="true">✧</span></div>
-      </div>
-      <section className="participants-section" aria-labelledby="participants-title">
-        <div className="participants-heading"><h2 id="participants-title"><Icon name="users" size={20} />함께하는 공간</h2><span>지금 {onlineCount}명</span></div>
-        <p className="participants-description">각자의 자리에서, 같은 마음으로.</p>
-        <div className="participants-grid" aria-label="참여자 목록">
-          {myCard && <ParticipantCard participant={myCard} isMe />}
-          {otherCards.map((p) => <ParticipantCard key={p.id} participant={p} />)}
-        </div>
-        <div className="privacy-note"><Icon name="shield" size={17} /><div><strong>영상은 내 기기를 떠나지 않아요</strong><p>다른 참여자에게는 타이머와 자세 상태만 공유돼요.<br />자세 스냅샷 공유는 곧 연결될 예정이에요.</p></div></div>
+    <div className="stage-layout">
+      <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
+        {tiles.map(({ member, isMe, status }) => isMe
+          ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]}>
+              <video ref={detection.videoRef} playsInline muted />
+              <canvas ref={detection.canvasRef} />
+            </VideoTile>
+          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} />)}
+        {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
       </section>
+      <aside className="stage-aside">
+        <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
+        <PosturePanel
+          metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error} onToggleCamera={detection.toggleDetection}
+          isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
+          shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
+        />
+      </aside>
     </div>
   </main>
 }

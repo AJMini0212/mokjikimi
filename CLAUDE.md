@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Planned features:
 1. MediaPipe detects forward-head posture → Canvas draws a funny filter over the user's face.
-2. Study rooms joined by 6-char room code or invite link (`/room/[code]`, code = Firestore doc ID). Sync only the shared Pomodoro timer and posture state (no video streaming).
+2. Study rooms joined by 6-char room code or invite link (`/room/[code]`, code = Firestore doc ID). Cam-centric room: members share live webcam video peer-to-peer (WebRTC mesh, no media server) plus the shared Pomodoro timer and posture state.
 3. When posture collapses, auto-capture the filtered snapshot and sync it as the user's profile image to roommates.
 4. Dashboard: daily/weekly posture-health score charts (Recharts) from accumulated data.
 5. OpenAI-powered feedback bot ("팩폭/힐러 봇").
@@ -20,7 +20,9 @@ Ownership: 안정민 = AI vision, filters, snapshot capture · 박진규 = study
 
 Architecture rules:
 - Never expose the OpenAI API key to the client — call OpenAI only from server code (Route Handlers / Server Actions), with the key in a non-`NEXT_PUBLIC_` env var.
-- Store snapshot images in Firebase Storage and sync only their URLs; don't put image data in Firestore docs (1MB limit).
+- Snapshots are small JPEG data URLs (~240px, ≤100KB enforced in `firestore.rules`) in `rooms/{code}/snapshots/{uid}`, kept separate from `members` so heartbeats don't re-download images. Chosen over Firebase Storage because new projects need the Blaze plan for Storage. Never store full-size images in Firestore. Snapshot sharing is opt-in (off on every room entry).
+- Cam sharing (`hooks/useMeshVideo.ts`, `lib/rtc.ts`): Firestore `rooms/{code}/signals` is only a signaling mailbox (receiver deletes after handling); video goes browser-to-browser. Lower uid sends the offer; each connection pre-opens one video transceiver and camera on/off uses `replaceTrack` (no renegotiation). Mesh is meant for ~6 people max. Video only, never audio. Others see the raw cam; the turtle overlay on remote tiles is drawn by each viewer from the synced `posture` field. Optional TURN via `NEXT_PUBLIC_TURN_*` env.
+- Dashboard stats live in `users/{uid}/daily/{YYYY-MM-DD}` (`lib/stats.ts`), buffered client-side and flushed ~once a minute with `increment()`; never write per-second.
 - Firebase config comes from `.env.local` (template: `.env.example`). Security rules live in `firestore.rules` — update them whenever you add collections or writable fields.
 - Shared Pomodoro timer (`lib/room.ts`) stores `startedAt + remainingMs` and clients compute the countdown; never write per-second ticks. Mutate the timer only through the transaction helpers there.
 
