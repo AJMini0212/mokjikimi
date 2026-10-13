@@ -51,18 +51,27 @@ export function subscribeSignals(roomId: string, uid: string, onSignal: (signal:
   );
 }
 
-// STUN 은 공개 서버 사용. 학교·회사처럼 P2P 가 막힌 네트워크를 위해 TURN 서버를 env 로 추가할 수 있습니다.
-export function getIceServers(): RTCIceServer[] {
-  const servers: RTCIceServer[] = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
-  const turnUrl = process.env.NEXT_PUBLIC_TURN_URL;
-  if (turnUrl) {
-    servers.push({
-      urls: turnUrl.split(","),
-      username: process.env.NEXT_PUBLIC_TURN_USERNAME,
-      credential: process.env.NEXT_PUBLIC_TURN_CREDENTIAL,
-    });
+// ----------------------------------------------------
+// ICE 서버 (STUN + TURN). TURN 임시 계정은 /api/turn 에서 발급받습니다.
+// 임시 계정은 24시간 유효하므로 12시간마다 새로 받습니다.
+// ----------------------------------------------------
+const FALLBACK_ICE_SERVERS: RTCIceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+const ICE_REFRESH_MS = 12 * 60 * 60 * 1000;
+let iceCache: { servers: RTCIceServer[]; fetchedAt: number } | null = null;
+
+export async function fetchIceServers(): Promise<RTCIceServer[]> {
+  if (iceCache && Date.now() - iceCache.fetchedAt < ICE_REFRESH_MS) return iceCache.servers;
+  try {
+    const res = await fetch("/api/turn", { cache: "no-store" });
+    if (!res.ok) throw new Error(`ICE 서버 응답 ${res.status}`);
+    const data = (await res.json()) as { iceServers: RTCIceServer[]; relay: boolean };
+    if (!data.relay) console.warn("TURN 서버가 설정되지 않아 직접(P2P) 연결만 시도합니다. 다른 네트워크끼리는 연결되지 않을 수 있습니다.");
+    iceCache = { servers: data.iceServers, fetchedAt: Date.now() };
+    return data.iceServers;
+  } catch (err) {
+    console.error("ICE 서버를 받아오지 못했습니다:", err);
+    return FALLBACK_ICE_SERVERS;
   }
-  return servers;
 }
 
 // 공유 영상 화질 제한 (참가자마다 따로 보내므로 업로드 대역폭 절약)

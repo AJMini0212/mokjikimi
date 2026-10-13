@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Member } from "@/lib/room";
-import { deleteSignal, getIceServers, sendSignal, subscribeSignals, VIDEO_SEND_LIMITS, type Signal, type SignalType } from "@/lib/rtc";
+import { deleteSignal, fetchIceServers, sendSignal, subscribeSignals, VIDEO_SEND_LIMITS, type Signal, type SignalType } from "@/lib/rtc";
 
 export type PeerState = "connecting" | "connected" | "failed";
 
@@ -19,6 +19,8 @@ interface Peer {
 const RECONNECT_DELAY_MS = 3000;
 // 이 시간 안에 연결되지 않으면 처음부터 다시 연결 (상대가 응답을 못 보낸 경우 등)
 const CONNECT_TIMEOUT_MS = 15_000;
+// 이 횟수만큼 연결을 시도해도 안 되면 화면에 '연결 실패'로 표시 (재시도는 계속)
+const FAILED_AFTER_ATTEMPTS = 2;
 
 function limitSendQuality(sender: RTCRtpSender) {
   try {
@@ -44,6 +46,23 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
   const earlyCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>()); // connId → 후보 (offer 보다 먼저 온 경우)
   const localTrackRef = useRef(localTrack);
   const queueRef = useRef<Promise<void>>(Promise.resolve()); // 신호를 도착 순서대로 하나씩 처리
+  const attemptsRef = useRef(new Map<string, number>()); // 상대별 연속 연결 시도 횟수
+
+  // STUN/TURN 서버 정보를 받은 뒤에 연결 시작 (TURN 이 있어야 다른 네트워크끼리 연결 가능)
+  const [iceServers, setIceServers] = useState<RTCIceServer[] | null>(null);
+  const iceServersRef = useRef<RTCIceServer[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchIceServers().then((servers) => {
+      if (cancelled) return;
+      iceServersRef.current = servers;
+      setIceServers(servers);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const isReady = isJoined && iceServers !== null;
 
   const send = useCallback((peer: Peer, type: SignalType, payload: unknown) => {
     if (!uid) return;
@@ -98,10 +117,13 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
 
   const createPeer = useCallback((remoteUid: string, remoteSession: string, connId: string, isOfferer: boolean): Peer => {
     closePeer(remoteUid);
-    const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+    const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
     const peer: Peer = { remoteUid, remoteSession, connId, pc, isOfferer, pendingCandidates: [] };
     peersRef.current.set(remoteUid, peer);
-    setPeerState(remoteUid, "connecting");
+    const attempts = (attemptsRef.current.get(remoteUid) ?? 0) + 1;
+    attemptsRef.current.set(remoteUid, attempts);
+    const hasFailedBefore = attempts > FAILED_AFTER_ATTEMPTS;
+    setPeerState(remoteUid, hasFailedBefore ? "failed" : "connecting");
 
     pc.onicecandidate = (e) => {
       if (e.candidate) send(peer, "candidate", e.candidate.toJSON())?.catch(() => {});
@@ -113,7 +135,10 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     pc.onconnectionstatechange = () => {
       if (peersRef.current.get(remoteUid) !== peer) return;
       const state = pc.connectionState;
-      if (state === "connected") setPeerState(remoteUid, "connected");
+      if (state === "connected") {
+        attemptsRef.current.delete(remoteUid);
+        setPeerState(remoteUid, "connected");
+      }
       else if (state === "failed") {
         setPeerState(remoteUid, "failed");
         if (isOfferer) {
@@ -121,7 +146,7 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
             if (peersRef.current.get(remoteUid) === peer) startOfferRef.current(remoteUid, remoteSession);
           }, RECONNECT_DELAY_MS);
         }
-      } else if (state === "connecting" || state === "disconnected") setPeerState(remoteUid, "connecting");
+      } else if (state === "connecting" || state === "disconnected") setPeerState(remoteUid, hasFailedBefore ? "failed" : "connecting");
     };
     return peer;
   }, [closePeer, send]);
@@ -193,7 +218,7 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
 
   // 1. 신호 구독 (처리 후 삭제). 내 참가자 문서가 저장된 뒤에만 연결 (보안 규칙상 참가자만 신호 전송 가능)
   useEffect(() => {
-    if (!uid || !isJoined) return;
+    if (!uid || !isReady) return;
     const peers = peersRef.current;
     const unsubscribe = subscribeSignals(roomId, uid, (signal) => {
       queueRef.current = queueRef.current
@@ -207,23 +232,26 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
       unsubscribe();
       [...peers.keys()].forEach(closePeer);
     };
-  }, [roomId, uid, isJoined, handleSignal, closePeer]);
+  }, [roomId, uid, isReady, handleSignal, closePeer]);
 
   // 2. 참가자 목록에 맞춰 연결 생성/정리
   useEffect(() => {
-    if (!uid || !isJoined) return;
+    if (!uid || !isReady) return;
     const others = new Map(members.filter((m) => m.uid !== uid && m.rtcSession).map((m) => [m.uid, m]));
 
     // 나간 참가자, 새로고침으로 접속이 바뀐 참가자의 연결 정리
     for (const [remoteUid, peer] of peersRef.current) {
       const member = others.get(remoteUid);
-      if (!member || member.rtcSession !== peer.remoteSession) closePeer(remoteUid);
+      if (!member || member.rtcSession !== peer.remoteSession) {
+        closePeer(remoteUid);
+        attemptsRef.current.delete(remoteUid);
+      }
     }
     // uid 가 작은 쪽이 먼저 연결 요청
     for (const [remoteUid, member] of others) {
       if (uid < remoteUid && !peersRef.current.has(remoteUid)) startOffer(remoteUid, member.rtcSession!);
     }
-  }, [uid, isJoined, members, closePeer, startOffer]);
+  }, [uid, isReady, members, closePeer, startOffer]);
 
   // 3. 카메라를 켜고 끌 때 모든 연결의 영상 트랙 교체
   useEffect(() => {
