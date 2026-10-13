@@ -1,0 +1,239 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Member } from "@/lib/room";
+import { deleteSignal, getIceServers, sendSignal, subscribeSignals, VIDEO_SEND_LIMITS, type Signal, type SignalType } from "@/lib/rtc";
+
+export type PeerState = "connecting" | "connected" | "failed";
+
+interface Peer {
+  remoteUid: string;
+  remoteSession: string;
+  connId: string;
+  pc: RTCPeerConnection;
+  isOfferer: boolean;
+  pendingCandidates: RTCIceCandidateInit[]; // 상대 SDP 를 받기 전에 도착한 ICE 후보
+}
+
+// 연결 실패 시 다시 시도하기까지 대기 시간 (offer 를 보내는 쪽만 재시도)
+const RECONNECT_DELAY_MS = 3000;
+// 이 시간 안에 연결되지 않으면 처음부터 다시 연결 (상대가 응답을 못 보낸 경우 등)
+const CONNECT_TIMEOUT_MS = 15_000;
+
+function limitSendQuality(sender: RTCRtpSender) {
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) return;
+    Object.assign(params.encodings[0], VIDEO_SEND_LIMITS);
+    sender.setParameters(params).catch(() => {});
+  } catch {
+    // 협상 전이라 아직 설정할 수 없는 경우 무시 (협상 후 다시 호출됨)
+  }
+}
+
+// ----------------------------------------------------
+// 참가자끼리 1:1 로 모두 연결하는 메시(mesh) 영상 공유
+//   - uid 가 작은 쪽이 offer 를 보냄 (양쪽이 동시에 보내는 충돌 방지)
+//   - 연결마다 영상 트랜시버 1개를 미리 열어 두고, 카메라를 켜고 끌 때는 트랙만 교체 (재협상 불필요)
+//   - 소규모(약 6명 이하) 스터디룸 기준. 인원이 많으면 업로드 대역폭이 부족해질 수 있음
+// ----------------------------------------------------
+export function useMeshVideo(roomId: string, uid: string | null, rtcSession: string, members: Member[], localTrack: MediaStreamTrack | null, isJoined: boolean) {
+  const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [peerStates, setPeerStates] = useState<Record<string, PeerState>>({});
+  const peersRef = useRef(new Map<string, Peer>());
+  const earlyCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>()); // connId → 후보 (offer 보다 먼저 온 경우)
+  const localTrackRef = useRef(localTrack);
+  const queueRef = useRef<Promise<void>>(Promise.resolve()); // 신호를 도착 순서대로 하나씩 처리
+
+  const send = useCallback((peer: Peer, type: SignalType, payload: unknown) => {
+    if (!uid) return;
+    return sendSignal(roomId, {
+      from: uid,
+      to: peer.remoteUid,
+      fromSession: rtcSession,
+      toSession: peer.remoteSession,
+      connId: peer.connId,
+      type,
+      payload: JSON.stringify(payload),
+    }).catch((err) => {
+      console.error("영상 연결 신호 전송 실패:", err);
+      throw err;
+    });
+  }, [roomId, uid, rtcSession]);
+
+  const setPeerState = (remoteUid: string, state: PeerState | null) =>
+    setPeerStates((prev) => {
+      const next = { ...prev };
+      if (state) next[remoteUid] = state;
+      else delete next[remoteUid];
+      return next;
+    });
+
+  const closePeer = useCallback((remoteUid: string) => {
+    const peer = peersRef.current.get(remoteUid);
+    if (!peer) return;
+    peersRef.current.delete(remoteUid);
+    peer.pc.onicecandidate = null;
+    peer.pc.ontrack = null;
+    peer.pc.onconnectionstatechange = null;
+    peer.pc.close();
+    setRemoteStreams((prev) => {
+      const next = { ...prev };
+      delete next[remoteUid];
+      return next;
+    });
+    setPeerState(remoteUid, null);
+  }, []);
+
+  const flushCandidates = async (peer: Peer) => {
+    const early = earlyCandidatesRef.current.get(peer.connId) ?? [];
+    earlyCandidatesRef.current.delete(peer.connId);
+    const candidates = [...peer.pendingCandidates, ...early];
+    peer.pendingCandidates = [];
+    for (const candidate of candidates) await peer.pc.addIceCandidate(candidate).catch(() => {});
+  };
+
+  // startOffer 는 createPeer 의 재연결에서도 쓰이므로 ref 로 최신 함수를 참조
+  const startOfferRef = useRef<(remoteUid: string, remoteSession: string) => void>(() => {});
+
+  const createPeer = useCallback((remoteUid: string, remoteSession: string, connId: string, isOfferer: boolean): Peer => {
+    closePeer(remoteUid);
+    const pc = new RTCPeerConnection({ iceServers: getIceServers() });
+    const peer: Peer = { remoteUid, remoteSession, connId, pc, isOfferer, pendingCandidates: [] };
+    peersRef.current.set(remoteUid, peer);
+    setPeerState(remoteUid, "connecting");
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate) send(peer, "candidate", e.candidate.toJSON())?.catch(() => {});
+    };
+    pc.ontrack = (e) => {
+      const stream = e.streams[0] ?? new MediaStream([e.track]);
+      setRemoteStreams((prev) => ({ ...prev, [remoteUid]: stream }));
+    };
+    pc.onconnectionstatechange = () => {
+      if (peersRef.current.get(remoteUid) !== peer) return;
+      const state = pc.connectionState;
+      if (state === "connected") setPeerState(remoteUid, "connected");
+      else if (state === "failed") {
+        setPeerState(remoteUid, "failed");
+        if (isOfferer) {
+          setTimeout(() => {
+            if (peersRef.current.get(remoteUid) === peer) startOfferRef.current(remoteUid, remoteSession);
+          }, RECONNECT_DELAY_MS);
+        }
+      } else if (state === "connecting" || state === "disconnected") setPeerState(remoteUid, "connecting");
+    };
+    return peer;
+  }, [closePeer, send]);
+
+  const startOffer = useCallback((remoteUid: string, remoteSession: string) => {
+    const peer = createPeer(remoteUid, remoteSession, crypto.randomUUID(), true);
+    const transceiver = peer.pc.addTransceiver("video", { direction: "sendrecv" });
+    setTimeout(() => {
+      if (peersRef.current.get(remoteUid) === peer && peer.pc.connectionState !== "connected") {
+        startOfferRef.current(remoteUid, remoteSession);
+      }
+    }, CONNECT_TIMEOUT_MS);
+    (async () => {
+      await transceiver.sender.replaceTrack(localTrackRef.current);
+      await peer.pc.setLocalDescription(await peer.pc.createOffer());
+      await send(peer, "offer", peer.pc.localDescription);
+    })().catch((err) => {
+      // offer 를 못 보냈으면 연결을 정리 → 다음 참가자 목록 갱신(heartbeat) 때 다시 시도
+      console.error("영상 연결 시작 실패:", err);
+      if (peersRef.current.get(remoteUid) === peer) closePeer(remoteUid);
+    });
+  }, [createPeer, send, closePeer]);
+
+  useEffect(() => {
+    startOfferRef.current = startOffer;
+  }, [startOffer]);
+
+  // 받은 신호 처리
+  const handleSignal = useCallback(async (signal: Signal) => {
+    if (signal.toSession !== rtcSession) return; // 내 이전 접속으로 보낸 신호
+    const payload = JSON.parse(signal.payload);
+    const current = peersRef.current.get(signal.from);
+
+    if (signal.type === "offer") {
+      // offer 는 항상 새 연결: 기존 연결을 정리하고 응답
+      const peer = createPeer(signal.from, signal.fromSession, signal.connId, false);
+      await peer.pc.setRemoteDescription(payload);
+      const transceiver = peer.pc.getTransceivers()[0];
+      if (transceiver) {
+        transceiver.direction = "sendrecv";
+        await transceiver.sender.replaceTrack(localTrackRef.current);
+      }
+      await peer.pc.setLocalDescription(await peer.pc.createAnswer());
+      await send(peer, "answer", peer.pc.localDescription);
+      await flushCandidates(peer);
+      if (transceiver) limitSendQuality(transceiver.sender);
+      return;
+    }
+
+    if (signal.type === "answer") {
+      if (!current || current.connId !== signal.connId || current.pc.signalingState !== "have-local-offer") return;
+      await current.pc.setRemoteDescription(payload);
+      await flushCandidates(current);
+      const sender = current.pc.getTransceivers()[0]?.sender;
+      if (sender) limitSendQuality(sender);
+      return;
+    }
+
+    // ICE 후보
+    if (!current || current.connId !== signal.connId) {
+      const list = earlyCandidatesRef.current.get(signal.connId) ?? [];
+      list.push(payload);
+      earlyCandidatesRef.current.set(signal.connId, list);
+      return;
+    }
+    if (current.pc.remoteDescription) await current.pc.addIceCandidate(payload).catch(() => {});
+    else current.pendingCandidates.push(payload);
+  }, [rtcSession, createPeer, send]);
+
+  // 1. 신호 구독 (처리 후 삭제). 내 참가자 문서가 저장된 뒤에만 연결 (보안 규칙상 참가자만 신호 전송 가능)
+  useEffect(() => {
+    if (!uid || !isJoined) return;
+    const peers = peersRef.current;
+    const unsubscribe = subscribeSignals(roomId, uid, (signal) => {
+      queueRef.current = queueRef.current
+        .then(() => handleSignal(signal))
+        .catch((err) => console.error("영상 연결 신호 처리 실패:", err))
+        .finally(() => {
+          deleteSignal(roomId, signal.id).catch(() => {});
+        });
+    });
+    return () => {
+      unsubscribe();
+      [...peers.keys()].forEach(closePeer);
+    };
+  }, [roomId, uid, isJoined, handleSignal, closePeer]);
+
+  // 2. 참가자 목록에 맞춰 연결 생성/정리
+  useEffect(() => {
+    if (!uid || !isJoined) return;
+    const others = new Map(members.filter((m) => m.uid !== uid && m.rtcSession).map((m) => [m.uid, m]));
+
+    // 나간 참가자, 새로고침으로 접속이 바뀐 참가자의 연결 정리
+    for (const [remoteUid, peer] of peersRef.current) {
+      const member = others.get(remoteUid);
+      if (!member || member.rtcSession !== peer.remoteSession) closePeer(remoteUid);
+    }
+    // uid 가 작은 쪽이 먼저 연결 요청
+    for (const [remoteUid, member] of others) {
+      if (uid < remoteUid && !peersRef.current.has(remoteUid)) startOffer(remoteUid, member.rtcSession!);
+    }
+  }, [uid, isJoined, members, closePeer, startOffer]);
+
+  // 3. 카메라를 켜고 끌 때 모든 연결의 영상 트랙 교체
+  useEffect(() => {
+    localTrackRef.current = localTrack;
+    for (const peer of peersRef.current.values()) {
+      const sender = peer.pc.getTransceivers()[0]?.sender;
+      if (!sender) continue;
+      sender.replaceTrack(localTrack).then(() => limitSendQuality(sender)).catch(() => {});
+    }
+  }, [localTrack]);
+
+  return { remoteStreams, peerStates };
+}
