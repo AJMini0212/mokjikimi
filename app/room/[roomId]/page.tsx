@@ -19,6 +19,8 @@ import { usePostureStats } from '@/hooks/usePostureStats'
 import { usePostureDetection } from '@/hooks/usePostureDetection'
 import { usePostureReporter } from '@/hooks/usePostureReporter'
 import { useMeshVideo } from '@/hooks/useMeshVideo'
+import { useFilterSettings } from '@/hooks/useFilterSettings'
+import { encodeFaceFrame } from '@/lib/filters'
 
 // heartbeat 가 이 시간 이상 끊긴 참가자는 목록에서 숨깁니다 (ONLINE_THRESHOLD_MS ~ 이 값 사이는 '자리 비움')
 const HIDE_AFTER_MS = 10 * 60_000
@@ -49,11 +51,23 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const [shareSnapshots, setShareSnapshots] = useState(false)
 
   // 내 카메라 + 자세 감지, 참가자끼리 캠 영상 공유 (P2P)
-  const detection = usePostureDetection()
+  const { filterId, filterMode, setFilterId, setFilterMode } = useFilterSettings()
+  const detection = usePostureDetection({ filterId, filterMode })
   const localTrack = detection.stream?.getVideoTracks()[0] ?? null
-  const { remoteStreams, peerStates } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined)
+  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined)
   const myMember = members.find((m) => m.uid === uid)
   const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
+
+  // 내 얼굴 위치와 고른 필터를 초당 10번 P2P 로 전송 → 다른 참가자 화면에서 내 얼굴에 필터가 그려짐
+  const { getFaceFrame, isDetecting } = detection
+  useEffect(() => {
+    if (!isDetecting) return
+    const id = setInterval(() => {
+      const frame = getFaceFrame()
+      if (frame) broadcastFace(encodeFaceFrame({ ...frame, filterId }))
+    }, 100)
+    return () => clearInterval(id)
+  }, [isDetecting, getFaceFrame, broadcastFace, filterId])
 
   // 카메라 켜짐 여부를 방에 알림 (다른 참가자 화면에서 내 영상 표시 여부 결정)
   useEffect(() => {
@@ -144,7 +158,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
               <video ref={detection.videoRef} playsInline muted />
               <canvas ref={detection.canvasRef} />
             </VideoTile>
-          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} />)}
+          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} />)}
         {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
       </section>
       <aside className="stage-aside">
@@ -152,6 +166,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
         <PosturePanel
           metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error} onToggleCamera={detection.toggleDetection}
           isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
+          filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
           shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
         />
       </aside>
