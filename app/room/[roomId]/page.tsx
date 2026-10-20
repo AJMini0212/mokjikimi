@@ -51,12 +51,21 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const [shareSnapshots, setShareSnapshots] = useState(false)
 
   const [isLeaving, setIsLeaving] = useState(false)
+  // 연결 진단 표시 (Shift + D 또는 패널의 "연결 정보 보기")
+  const [showStats, setShowStats] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey && e.key.toLowerCase() === 'd' && !(e.target instanceof HTMLInputElement)) setShowStats((v) => !v)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // 내 카메라 + 자세 감지, 참가자끼리 캠 영상 공유 (P2P)
   const { filterId, filterMode, setFilterId, setFilterMode } = useFilterSettings()
   const detection = usePostureDetection({ filterId, filterMode })
   const localTrack = detection.stream?.getVideoTracks()[0] ?? null
-  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving)
+  const { remoteStreams, peerStates, broadcastFace, getRemoteFace, getPeerStats } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving)
   const myMember = members.find((m) => m.uid === uid)
   const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
 
@@ -175,7 +184,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
               <video ref={detection.videoRef} playsInline muted />
               <canvas ref={detection.canvasRef} />
             </VideoTile>
-          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} />)}
+          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} getStats={getPeerStats} showStats={showStats} />)}
         {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
       </section>
       <aside className="stage-aside">
@@ -184,6 +193,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
           metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error} onToggleCamera={detection.toggleDetection}
           isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
           filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
+          showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
           shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
         />
       </aside>

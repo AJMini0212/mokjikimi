@@ -414,3 +414,8 @@ svg { flex-shrink: 0; }
 .filter-mode { @apply grid grid-cols-2; background: #f0f3e9; border-radius: 20px; padding: 3px; gap: 3px; margin-top: 10px; }
 .filter-mode button { border-radius: 20px; padding: 7px 4px; font-size: 11px; color: #6b7a59; }
 .filter-mode button[aria-checked=true] { background: #fffefa; color: #2b6048; font-weight: 700; box-shadow: 0 1px 4px #1d40240d; }
+
+/* 연결 진단 표시 */
+.tile-stats { position: absolute; top: 8px; left: 8px; right: 8px; @apply flex flex-col gap-0.5; background: rgba(20, 32, 25, 0.72); color: #f3f6ee; border-radius: 8px; padding: 6px 9px; font-size: 10.5px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
+.stats-toggle { @apply inline-flex items-center gap-1; margin-top: 12px; font-size: 11px; color: #5f7a4f; text-decoration: underline; }
+.stats-toggle[aria-pressed=true] { color: #2b6048; font-weight: 700; }

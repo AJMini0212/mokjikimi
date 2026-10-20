@@ -20,6 +20,8 @@ interface Props {
   onFilterChange: (id: FilterId) => void
   filterMode: FilterMode
   onFilterModeChange: (mode: FilterMode) => void
+  showStats: boolean
+  onToggleStats: () => void
   shareSnapshots: boolean
   onShareSnapshotsChange: (enabled: boolean) => void
   hasSharedSnapshot: boolean
@@ -28,7 +30,7 @@ interface Props {
 
 // 내 카메라·자세 감지 조작 패널 (영상은 캠 그리드의 내 타일에 표시)
 export function PosturePanel(props: Props) {
-  const { metrics, isDetecting, isModelLoading, error, onToggleCamera, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
+  const { metrics, isDetecting, isModelLoading, error, onToggleCamera, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
 
   return <section className="camera-panel" aria-labelledby="posture-title">
     <div className="timer-heading"><h2 id="posture-title"><Icon name="video" size={19} />내 자세 지킴이</h2>{isDetecting && metrics && !isCalibrating && <span className="panel-score">{Math.round(metrics.postureScore)}점 · {statusText[metrics.status]}</span>}</div>
@@ -73,5 +75,8 @@ export function PosturePanel(props: Props) {
       </label>
       {hasSharedSnapshot && <button className="link-button" onClick={onDeleteSnapshot}>내 스냅샷 지우기</button>}
     </div>
+    <button type="button" className="stats-toggle" aria-pressed={showStats} onClick={onToggleStats}>
+      <Icon name="info" size={13} />{showStats ? '연결 정보 숨기기' : '연결 정보 보기 (화질·지연 확인)'}
+    </button>
   </section>
 }

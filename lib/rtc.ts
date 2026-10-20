@@ -74,5 +74,29 @@ export async function fetchIceServers(): Promise<RTCIceServer[]> {
   }
 }
 
-// 공유 영상 화질 제한 (참가자마다 따로 보내므로 업로드 대역폭 절약)
-export const VIDEO_SEND_LIMITS = { maxBitrate: 350_000, maxFramerate: 15, scaleResolutionDownBy: 2 };
+// ----------------------------------------------------
+// 전송 화질
+//   메시 방식은 상대 수만큼 영상을 따로 올리므로, 상대가 적을수록 1명당 화질을 높게 줍니다.
+//   (원본 카메라 1280×720 기준, 업로드 총량은 약 0.9~1.8Mbps 안쪽)
+//   공부방 캠은 움직임이 적어 프레임보다 해상도가 중요 → 12fps 로 낮추고 그만큼 선명하게
+// ----------------------------------------------------
+export function videoSendLimits(peerCount: number): RTCRtpEncodingParameters {
+  const maxFramerate = 12;
+  if (peerCount <= 1) return { maxBitrate: 900_000, scaleResolutionDownBy: 1, maxFramerate }; // 720p
+  if (peerCount === 2) return { maxBitrate: 650_000, scaleResolutionDownBy: 1.25, maxFramerate }; // 576p
+  if (peerCount === 3) return { maxBitrate: 500_000, scaleResolutionDownBy: 1.5, maxFramerate }; // 480p
+  return { maxBitrate: 350_000, scaleResolutionDownBy: 2, maxFramerate }; // 360p
+}
+
+// VP9 를 우선 사용 (같은 용량에서 VP8 보다 선명). 지원하지 않는 브라우저는 기존 순서 그대로
+export function preferVp9(transceiver: RTCRtpTransceiver) {
+  try {
+    const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs;
+    if (!codecs || typeof transceiver.setCodecPreferences !== "function") return;
+    const isVp9 = (c: { mimeType: string }) => c.mimeType.toLowerCase() === "video/vp9";
+    if (!codecs.some(isVp9)) return;
+    transceiver.setCodecPreferences([...codecs.filter(isVp9), ...codecs.filter((c) => !isVp9(c))]);
+  } catch {
+    // 코덱 지정이 안 되는 환경이면 브라우저 기본값 사용
+  }
+}
