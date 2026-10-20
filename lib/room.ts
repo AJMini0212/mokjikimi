@@ -11,6 +11,7 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { getDb } from "@/lib/firebase";
+import { ROOM_CODE_PATTERN } from "@/lib/roomCode";
 
 // ----------------------------------------------------
 // Firestore 데이터 구조
@@ -56,8 +57,7 @@ export interface Member {
 // Firestore 에 쓰는 타이머 (startedAt 에 serverTimestamp() 를 넣을 수 있음)
 type TimerWrite = Omit<TimerState, "startedAt"> & { startedAt: Timestamp | FieldValue | null };
 
-export const HEARTBEAT_INTERVAL_MS = 20_000;
-export const ONLINE_THRESHOLD_MS = 50_000;
+export { HEARTBEAT_INTERVAL_MS, ONLINE_THRESHOLD_MS } from "@/lib/presence";
 
 const roomRef = (roomId: string) => doc(getDb(), "rooms", roomId);
 const memberRef = (roomId: string, uid: string) => doc(getDb(), "rooms", roomId, "members", uid);
@@ -82,7 +82,7 @@ const nextMode = (mode: TimerMode): TimerMode => (mode === "work" ? "break" : "w
 // ----------------------------------------------------
 // 헷갈리는 문자(0/O, 1/I)를 뺀 방 코드 문자 집합
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export const ROOM_CODE_PATTERN = /^[A-Z0-9]{6}$/;
+export { ROOM_CODE_PATTERN };
 
 function generateRoomCode(): string {
   return Array.from(
@@ -141,6 +141,20 @@ export async function joinRoom(roomId: string, uid: string, nickname: string, rt
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
   });
+}
+
+// "방 나가기" 버튼: 서버에서 내 참가자 정보를 지우고, 남은 접속자가 없으면 방 전체를 삭제
+// 서버 키가 없거나 실패하면 기존처럼 내 정보만 지움 (방은 자동 청소가 정리)
+export async function leaveRoomForGood(roomId: string, uid: string, idToken: string): Promise<{ deleted: boolean }> {
+  try {
+    const res = await fetch(`/api/rooms/${roomId}/leave`, { method: "POST", headers: { Authorization: `Bearer ${idToken}` } });
+    if (res.ok) return (await res.json()) as { deleted: boolean };
+    if (res.status !== 501) console.error("방 나가기 요청 실패:", res.status);
+  } catch (err) {
+    console.error("방 나가기 요청 실패:", err);
+  }
+  await leaveRoom(roomId, uid).catch(() => {});
+  return { deleted: false };
 }
 
 export async function leaveRoom(roomId: string, uid: string) {

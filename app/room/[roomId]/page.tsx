@@ -10,7 +10,7 @@ import { VideoTile, type ParticipantStatus } from '@/components/VideoTile'
 import { PosturePanel } from '@/components/PosturePanel'
 import { FirebaseSetupNotice } from '@/components/FirebaseSetupNotice'
 import { isFirebaseConfigured } from '@/lib/firebase'
-import { ONLINE_THRESHOLD_MS, deleteSnapshot, shareSnapshot, updateCameraOn, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
+import { ONLINE_THRESHOLD_MS, deleteSnapshot, leaveRoomForGood, shareSnapshot, updateCameraOn, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
 import { useAnonymousUser } from '@/hooks/useAnonymousUser'
 import { useNickname } from '@/hooks/useNickname'
 import { useStudyRoom } from '@/hooks/useStudyRoom'
@@ -50,11 +50,13 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   // 스냅샷 공유는 사용자가 직접 켜야 함 (입장할 때마다 꺼진 상태로 시작)
   const [shareSnapshots, setShareSnapshots] = useState(false)
 
+  const [isLeaving, setIsLeaving] = useState(false)
+
   // 내 카메라 + 자세 감지, 참가자끼리 캠 영상 공유 (P2P)
   const { filterId, filterMode, setFilterId, setFilterMode } = useFilterSettings()
   const detection = usePostureDetection({ filterId, filterMode })
   const localTrack = detection.stream?.getVideoTracks()[0] ?? null
-  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined)
+  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving)
   const myMember = members.find((m) => m.uid === uid)
   const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
 
@@ -113,6 +115,19 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     onSnapshot: handleSnapshot,
   })
 
+  // 방 나가기: 마지막 접속자면 서버가 방을 통째로 삭제
+  async function leave() {
+    if (isLeaving) return
+    setIsLeaving(true)
+    detection.stopDetection()
+    await new Promise((resolve) => setTimeout(resolve, 0)) // 영상 연결이 먼저 닫히도록 한 번 렌더링
+    if (user) {
+      const token = await user.getIdToken().catch(() => null)
+      if (token) await leaveRoomForGood(roomId, user.uid, token)
+    }
+    router.push('/')
+  }
+
   async function copyInviteLink() {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/room/${roomId}`)
@@ -122,6 +137,8 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
       window.prompt('초대 링크를 복사해 주세요', `${window.location.origin}/room/${roomId}`)
     }
   }
+
+  if (isLeaving) return <StatePanel title="스터디룸을 나가는 중이에요…" />
 
   if (!isFirebaseConfigured) return <StatePanel title="스터디룸"><FirebaseSetupNotice /></StatePanel>
 
@@ -149,7 +166,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
         <div className="room-title"><span className="room-symbol"><Icon name="book" size={22} /></span><h1 ref={heading} tabIndex={-1}>{room.name}</h1></div>
         <div className="room-meta"><span>방 코드 <strong>{room.id}</strong></span><span className="meta-divider" /><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button><span className="meta-divider" /><span><Icon name="users" size={13} /> 지금 {onlineCount}명</span></div>
       </div>
-      <button className="leave-button" onClick={() => router.push('/')}><Icon name="door" size={17} />방 나가기</button>
+      <button className="leave-button" onClick={leave}><Icon name="door" size={17} />방 나가기</button>
     </div>
     <div className="stage-layout">
       <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
