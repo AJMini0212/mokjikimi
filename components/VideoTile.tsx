@@ -29,6 +29,8 @@ interface Props {
   getFace?: (id: string) => FaceFrame | null // 참가자의 최신 얼굴 위치 (필터 그리기용)
   getStats?: (id: string) => Promise<PeerStats | null> // 연결 진단 정보
   showStats?: boolean
+  micOn?: boolean
+  isSpeaking?: boolean
   children?: ReactNode // 내 타일: 자세 감지용 video/canvas
 }
 
@@ -98,7 +100,7 @@ function SnapshotImage({ src, nickname }: { src: string; nickname: string }) {
   return <img src={src} alt={`${nickname}님의 자세 스냅샷`} className="tile-snapshot" />
 }
 
-export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, getStats, showStats = false, children }: Props) {
+export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, getStats, showStats = false, micOn = false, isSpeaking = false, children }: Props) {
   const showRemoteVideo = !isMe && cameraOn && !!stream && peerState === 'connected'
   const showVideo = isMe ? cameraOn : showRemoteVideo
   const isSlouching = cameraOn && posture === 'danger'
@@ -113,7 +115,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
       : <><Avatar kind={avatarFor(id)} /><span className="tile-message"><Icon name="camera" size={14} />카메라 꺼짐</span></>
   }
 
-  return <article className={`video-tile ${isMe ? 'is-me' : ''} ${isSlouching ? 'is-slouching' : ''} ${status === 'away' ? 'is-away' : ''}`} aria-label={`${nickname}${isMe ? ' (나)' : ''}`}>
+  return <article className={`video-tile ${isMe ? 'is-me' : ''} ${isSlouching ? 'is-slouching' : ''} ${isSpeaking ? 'is-speaking' : ''} ${status === 'away' ? 'is-away' : ''}`} aria-label={`${nickname}${isMe ? ' (나)' : ''}`}>
     <div className={`tile-media ${isMe ? 'mirrored' : ''}`} style={{ opacity: showVideo ? 1 : 0 }}>
       {isMe ? children : showRemoteVideo && <RemoteVideo id={id} stream={stream!} getFace={getFace} />}
     </div>
@@ -121,7 +123,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
     {showStats && !isMe && getStats && peerState && <StatsOverlay id={id} getStats={getStats} />}
     {isSlouching && <div className="tile-alert" role="status"><span aria-hidden="true">🐢</span>거북목 주의!</div>}
     <div className="tile-footer">
-      <span className="tile-name">{nickname}{isMe && <em>나</em>}</span>
+      <span className="tile-name"><span className={`tile-mic ${micOn ? 'on' : ''}`} aria-label={micOn ? '마이크 켜짐' : '마이크 꺼짐'}><Icon name={micOn ? 'mic' : 'mic-off'} size={12} /></span>{nickname}{isMe && <em>나</em>}</span>
       <span className={`tile-chip status-${status}`}><span />{statusLabels[status]}</span>
       {postureLabel && cameraOn && <span className={`tile-chip ${postureLabel.className}`}>{postureLabel.text}</span>}
     </div>

@@ -11,7 +11,6 @@ interface Props {
   isDetecting: boolean
   isModelLoading: boolean
   error: string | null
-  onToggleCamera: () => void
   isCalibrated: boolean
   isCalibrating: boolean
   calibrationProgress: number
@@ -30,7 +29,7 @@ interface Props {
 
 // 내 카메라·자세 감지 조작 패널 (영상은 캠 그리드의 내 타일에 표시)
 export function PosturePanel(props: Props) {
-  const { metrics, isDetecting, isModelLoading, error, onToggleCamera, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
+  const { metrics, isDetecting, isModelLoading, error, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
 
   return <section className="camera-panel" aria-labelledby="posture-title">
     <div className="timer-heading"><h2 id="posture-title"><Icon name="video" size={19} />내 자세 지킴이</h2>{isDetecting && metrics && !isCalibrating && <span className="panel-score">{Math.round(metrics.postureScore)}점 · {statusText[metrics.status]}</span>}</div>
@@ -48,10 +47,7 @@ export function PosturePanel(props: Props) {
           <button className="secondary-button" onClick={onCalibrate}><Icon name="leaf" size={17} />지금 자세를 기준으로 맞추기 (3초)</button>
         </div>)}
 
-    <button className={isDetecting ? 'secondary-button' : 'primary-button w-full'} onClick={onToggleCamera} disabled={isModelLoading}>
-      <Icon name={isDetecting ? 'camera' : 'video'} size={17} />{isModelLoading ? 'AI 모델을 불러오는 중…' : isDetecting ? '카메라 끄기' : '카메라 켜고 함께 공부하기'}
-    </button>
-    <p className="panel-note">카메라를 켜면 참여자에게 내 캠 화면이 실시간으로 보여요. 소리는 전송되지 않아요.</p>
+    {!isDetecting && !isCalibrating && <p className="panel-note">{isModelLoading ? 'AI 자세 분석 모델을 불러오고 있어요…' : '카메라를 켜면 자세 감지가 시작돼요.'}</p>}
 
     <fieldset className="filter-picker">
       <legend>내 얼굴 필터</legend>

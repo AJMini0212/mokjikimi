@@ -49,6 +49,7 @@ export interface Member {
   nickname: string;
   posture: PostureStatus | null; // null = 카메라 꺼짐
   cameraOn: boolean; // 캠 영상을 공유 중인지
+  micOn?: boolean; // 마이크를 켰는지
   rtcSession: string | null; // 접속(페이지 로드)마다 새로 만드는 ID. 바뀌면 영상 연결을 새로 맺음
   joinedAt: Timestamp | null;
   lastSeen: Timestamp | null;
@@ -137,6 +138,7 @@ export async function joinRoom(roomId: string, uid: string, nickname: string, rt
     nickname,
     posture: null,
     cameraOn: false,
+    micOn: false,
     rtcSession,
     joinedAt: serverTimestamp(),
     lastSeen: serverTimestamp(),
@@ -190,6 +192,10 @@ export async function deleteSnapshot(roomId: string, uid: string) {
 
 export async function updateCameraOn(roomId: string, uid: string, cameraOn: boolean) {
   await updateDoc(memberRef(roomId, uid), { cameraOn });
+}
+
+export async function updateMicOn(roomId: string, uid: string, micOn: boolean) {
+  await updateDoc(memberRef(roomId, uid), { micOn });
 }
 
 export async function updatePosture(roomId: string, uid: string, posture: PostureStatus | null) {
