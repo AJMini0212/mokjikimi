@@ -40,3 +40,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Firebase 서비스 계정 키 파일 (절대 커밋 금지)
+*firebase-adminsdk*.json
+serviceAccount*.json
