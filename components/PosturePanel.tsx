@@ -1,6 +1,7 @@
 'use client'
 
 import type { PostureMetrics } from '@/hooks/usePostureDetection'
+import { FILTERS, type FilterId, type FilterMode } from '@/lib/filters'
 import { Icon } from './Icon'
 
 const statusText: Record<PostureMetrics['status'], string> = { perfect: '바른 자세', warning: '자세 주의', danger: '거북목!' }
@@ -15,6 +16,10 @@ interface Props {
   isCalibrating: boolean
   calibrationProgress: number
   onCalibrate: () => void
+  filterId: FilterId
+  onFilterChange: (id: FilterId) => void
+  filterMode: FilterMode
+  onFilterModeChange: (mode: FilterMode) => void
   shareSnapshots: boolean
   onShareSnapshotsChange: (enabled: boolean) => void
   hasSharedSnapshot: boolean
@@ -23,7 +28,7 @@ interface Props {
 
 // 내 카메라·자세 감지 조작 패널 (영상은 캠 그리드의 내 타일에 표시)
 export function PosturePanel(props: Props) {
-  const { metrics, isDetecting, isModelLoading, error, onToggleCamera, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
+  const { metrics, isDetecting, isModelLoading, error, onToggleCamera, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
 
   return <section className="camera-panel" aria-labelledby="posture-title">
     <div className="timer-heading"><h2 id="posture-title"><Icon name="video" size={19} />내 자세 지킴이</h2>{isDetecting && metrics && !isCalibrating && <span className="panel-score">{Math.round(metrics.postureScore)}점 · {statusText[metrics.status]}</span>}</div>
@@ -45,6 +50,20 @@ export function PosturePanel(props: Props) {
       <Icon name={isDetecting ? 'camera' : 'video'} size={17} />{isModelLoading ? 'AI 모델을 불러오는 중…' : isDetecting ? '카메라 끄기' : '카메라 켜고 함께 공부하기'}
     </button>
     <p className="panel-note">카메라를 켜면 참여자에게 내 캠 화면이 실시간으로 보여요. 소리는 전송되지 않아요.</p>
+
+    <fieldset className="filter-picker">
+      <legend>내 얼굴 필터</legend>
+      <div className="filter-grid" role="radiogroup" aria-label="필터 고르기">
+        {FILTERS.map((f) => <button key={f.id} type="button" role="radio" aria-checked={filterId === f.id} className="filter-option" onClick={() => onFilterChange(f.id)}>
+          <span aria-hidden="true">{f.icon}</span>{f.name}
+        </button>)}
+      </div>
+      <div className="filter-mode" role="radiogroup" aria-label="필터 표시 방식">
+        <button type="button" role="radio" aria-checked={filterMode === 'slouch'} onClick={() => onFilterModeChange('slouch')}>거북목일 때만</button>
+        <button type="button" role="radio" aria-checked={filterMode === 'always'} onClick={() => onFilterModeChange('always')}>항상 쓰기</button>
+      </div>
+      <p className="panel-note">{filterMode === 'slouch' ? '자세가 무너지면 필터가 씌워져요. 다른 참여자 화면에도 보여요.' : '필터를 계속 쓰고 있어요. 다른 참여자 화면에도 보여요.'}{!isDetecting && ' 카메라를 켜면 적용돼요.'}</p>
+    </fieldset>
 
     <div className="share-toggle">
       <label>

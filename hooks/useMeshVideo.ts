@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Member } from "@/lib/room";
+import { decodeFaceFrame, type FaceFrame } from "@/lib/filters";
 import { deleteSignal, fetchIceServers, sendSignal, subscribeSignals, VIDEO_SEND_LIMITS, type Signal, type SignalType } from "@/lib/rtc";
 
 export type PeerState = "connecting" | "connected" | "failed";
@@ -13,6 +14,7 @@ interface Peer {
   pc: RTCPeerConnection;
   isOfferer: boolean;
   pendingCandidates: RTCIceCandidateInit[]; // 상대 SDP 를 받기 전에 도착한 ICE 후보
+  channel: RTCDataChannel | null; // 얼굴 위치(필터) 전송용 데이터 채널
 }
 
 // 연결 실패 시 다시 시도하기까지 대기 시간 (offer 를 보내는 쪽만 재시도)
@@ -21,6 +23,8 @@ const RECONNECT_DELAY_MS = 3000;
 const CONNECT_TIMEOUT_MS = 15_000;
 // 이 횟수만큼 연결을 시도해도 안 되면 화면에 '연결 실패'로 표시 (재시도는 계속)
 const FAILED_AFTER_ATTEMPTS = 2;
+// 이 시간 넘게 얼굴 정보가 안 오면 필터를 지움 (상대가 카메라를 끄거나 탭을 숨긴 경우)
+const FACE_STALE_MS = 700;
 
 function limitSendQuality(sender: RTCRtpSender) {
   try {
@@ -47,6 +51,8 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
   const localTrackRef = useRef(localTrack);
   const queueRef = useRef<Promise<void>>(Promise.resolve()); // 신호를 도착 순서대로 하나씩 처리
   const attemptsRef = useRef(new Map<string, number>()); // 상대별 연속 연결 시도 횟수
+  // 상대별 최신 얼굴 정보 (초당 약 10회 갱신 → 리렌더 없이 ref 로 보관, 타일 캔버스가 직접 읽음)
+  const remoteFacesRef = useRef(new Map<string, { frame: FaceFrame; at: number }>());
 
   // STUN/TURN 서버 정보를 받은 뒤에 연결 시작 (TURN 이 있어야 다른 네트워크끼리 연결 가능)
   const [iceServers, setIceServers] = useState<RTCIceServer[] | null>(null);
@@ -95,7 +101,10 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     peer.pc.onicecandidate = null;
     peer.pc.ontrack = null;
     peer.pc.onconnectionstatechange = null;
+    peer.pc.ondatachannel = null;
+    peer.channel?.close();
     peer.pc.close();
+    remoteFacesRef.current.delete(remoteUid);
     setRemoteStreams((prev) => {
       const next = { ...prev };
       delete next[remoteUid];
@@ -112,13 +121,22 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     for (const candidate of candidates) await peer.pc.addIceCandidate(candidate).catch(() => {});
   };
 
+  const attachChannel = (peer: Peer, channel: RTCDataChannel) => {
+    peer.channel = channel;
+    channel.onmessage = (e) => {
+      if (typeof e.data !== "string") return;
+      const frame = decodeFaceFrame(e.data);
+      if (frame) remoteFacesRef.current.set(peer.remoteUid, { frame, at: performance.now() });
+    };
+  };
+
   // startOffer 는 createPeer 의 재연결에서도 쓰이므로 ref 로 최신 함수를 참조
   const startOfferRef = useRef<(remoteUid: string, remoteSession: string) => void>(() => {});
 
   const createPeer = useCallback((remoteUid: string, remoteSession: string, connId: string, isOfferer: boolean): Peer => {
     closePeer(remoteUid);
     const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
-    const peer: Peer = { remoteUid, remoteSession, connId, pc, isOfferer, pendingCandidates: [] };
+    const peer: Peer = { remoteUid, remoteSession, connId, pc, isOfferer, pendingCandidates: [], channel: null };
     peersRef.current.set(remoteUid, peer);
     const attempts = (attemptsRef.current.get(remoteUid) ?? 0) + 1;
     attemptsRef.current.set(remoteUid, attempts);
@@ -128,6 +146,8 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     pc.onicecandidate = (e) => {
       if (e.candidate) send(peer, "candidate", e.candidate.toJSON())?.catch(() => {});
     };
+    // offer 를 받은 쪽은 상대가 연 데이터 채널을 받음
+    pc.ondatachannel = (e) => attachChannel(peer, e.channel);
     pc.ontrack = (e) => {
       const stream = e.streams[0] ?? new MediaStream([e.track]);
       setRemoteStreams((prev) => ({ ...prev, [remoteUid]: stream }));
@@ -154,6 +174,8 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
   const startOffer = useCallback((remoteUid: string, remoteSession: string) => {
     const peer = createPeer(remoteUid, remoteSession, crypto.randomUUID(), true);
     const transceiver = peer.pc.addTransceiver("video", { direction: "sendrecv" });
+    // 얼굴 위치는 최신 값만 의미 있으므로 순서 보장·재전송 없이 전송
+    attachChannel(peer, peer.pc.createDataChannel("face", { ordered: false, maxRetransmits: 0 }));
     setTimeout(() => {
       if (peersRef.current.get(remoteUid) === peer && peer.pc.connectionState !== "connected") {
         startOfferRef.current(remoteUid, remoteSession);
@@ -263,5 +285,24 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     }
   }, [localTrack]);
 
-  return { remoteStreams, peerStates };
+  // 내 얼굴 정보를 연결된 모든 참가자에게 전송
+  const broadcastFace = useCallback((message: string) => {
+    for (const peer of peersRef.current.values()) {
+      if (peer.channel?.readyState === "open") {
+        try {
+          peer.channel.send(message);
+        } catch {
+          // 채널이 막 닫히는 중이면 무시
+        }
+      }
+    }
+  }, []);
+
+  // 상대의 최신 얼굴 정보 (오래됐으면 null)
+  const getRemoteFace = useCallback((remoteUid: string): FaceFrame | null => {
+    const entry = remoteFacesRef.current.get(remoteUid);
+    return entry && performance.now() - entry.at < FACE_STALE_MS ? entry.frame : null;
+  }, []);
+
+  return { remoteStreams, peerStates, broadcastFace, getRemoteFace };
 }

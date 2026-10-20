@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import type { PostureStatus } from '@/lib/room'
 import type { PeerState } from '@/hooks/useMeshVideo'
+import { drawFilter, type FaceFrame } from '@/lib/filters'
 import { Avatar, avatarFor } from './Avatar'
 import { Icon } from './Icon'
 
@@ -25,12 +26,14 @@ interface Props {
   snapshotUrl?: string
   stream?: MediaStream // 다른 참가자의 영상
   peerState?: PeerState
+  getFace?: (id: string) => FaceFrame | null // 참가자의 최신 얼굴 위치 (필터 그리기용)
   children?: ReactNode // 내 타일: 자세 감지용 video/canvas
 }
 
-// 다른 참가자 영상 (srcObject 는 속성으로 넣을 수 없어 ref 로 연결)
-function RemoteVideo({ stream }: { stream: MediaStream }) {
+// 다른 참가자 영상 + 그 위에 상대가 고른 필터 (srcObject 는 속성으로 넣을 수 없어 ref 로 연결)
+function RemoteVideo({ id, stream, getFace }: { id: string; stream: MediaStream; getFace?: (id: string) => FaceFrame | null }) {
   const ref = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const video = ref.current
     if (!video) return
@@ -38,7 +41,34 @@ function RemoteVideo({ stream }: { stream: MediaStream }) {
     video.play().catch(() => {})
     return () => { video.srcObject = null }
   }, [stream])
-  return <video ref={ref} autoPlay playsInline muted />
+
+  // 얼굴 정보는 초당 약 10번 오지만 필터 애니메이션을 위해 매 프레임 다시 그림
+  useEffect(() => {
+    if (!getFace) return
+    let frameId = 0
+    const render = (time: number) => {
+      frameId = requestAnimationFrame(render)
+      const video = ref.current
+      const canvas = canvasRef.current
+      const ctx = canvas?.getContext('2d')
+      if (!video || !canvas || !ctx || video.videoWidth === 0) return
+      // 영상과 같은 해상도로 맞춰야 object-fit: cover 로 함께 잘려 위치가 일치함
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth
+        canvas.height = video.videoHeight
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      const frame = getFace(id)
+      if (frame?.active) drawFilter(ctx, canvas.width, canvas.height, frame.face, frame.filterId, { mirrored: false, time })
+    }
+    frameId = requestAnimationFrame(render)
+    return () => cancelAnimationFrame(frameId)
+  }, [getFace, id])
+
+  return <>
+    <video ref={ref} autoPlay playsInline muted />
+    <canvas ref={canvasRef} aria-hidden="true" />
+  </>
 }
 
 // 스냅샷은 Firestore 에 저장된 작은 data URL 이라 next/image 최적화가 필요 없음
@@ -47,7 +77,7 @@ function SnapshotImage({ src, nickname }: { src: string; nickname: string }) {
   return <img src={src} alt={`${nickname}님의 자세 스냅샷`} className="tile-snapshot" />
 }
 
-export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, children }: Props) {
+export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, children }: Props) {
   const showRemoteVideo = !isMe && cameraOn && !!stream && peerState === 'connected'
   const showVideo = isMe ? cameraOn : showRemoteVideo
   const isSlouching = cameraOn && posture === 'danger'
@@ -64,7 +94,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
 
   return <article className={`video-tile ${isMe ? 'is-me' : ''} ${isSlouching ? 'is-slouching' : ''} ${status === 'away' ? 'is-away' : ''}`} aria-label={`${nickname}${isMe ? ' (나)' : ''}`}>
     <div className={`tile-media ${isMe ? 'mirrored' : ''}`} style={{ opacity: showVideo ? 1 : 0 }}>
-      {isMe ? children : showRemoteVideo && <RemoteVideo stream={stream!} />}
+      {isMe ? children : showRemoteVideo && <RemoteVideo id={id} stream={stream!} getFace={getFace} />}
     </div>
     {placeholder && <div className="tile-placeholder">{placeholder}</div>}
     {isSlouching && <div className="tile-alert" role="status"><span aria-hidden="true">🐢</span>거북목 주의!</div>}

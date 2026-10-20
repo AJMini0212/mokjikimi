@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from "react";
 import type { PoseLandmarker } from "@mediapipe/tasks-vision";
+import { drawFilter, type FaceAnchor, type FilterId, type FilterMode } from "@/lib/filters";
 
 // MediaPipe WASM 파일 경로. 설치된 @mediapipe/tasks-vision 버전과 반드시 일치해야 합니다.
 // (package.json 에서 버전을 고정해 두었으니, 패키지를 올릴 때 이 값도 함께 바꾸세요.)
@@ -43,6 +44,8 @@ interface UsePostureDetectionOptions {
   // 화면에서 video/canvas 를 CSS 로 좌우 반전(거울 모드)해 보여주는 경우 true.
   // 캔버스에 쓰는 경고 문구가 거꾸로 보이지 않도록 글자만 다시 뒤집어 그립니다.
   mirrored?: boolean;
+  filterId?: FilterId; // 얼굴에 씌울 필터
+  filterMode?: FilterMode; // 거북목일 때만 / 항상
 }
 
 interface UsePostureDetectionReturn {
@@ -63,7 +66,8 @@ interface UsePostureDetectionReturn {
   calibrationProgress: number; // 0 ~ 1
   calibrate: () => void; // 지금 자세를 "바른 자세" 기준으로 측정
   clearCalibration: () => void;
-  captureSnapshot: () => string | null; // 현재 화면(영상 + 필터 오버레이)을 JPEG data URL 로 캡처
+  captureSnapshot: () => string | null; // 현재 화면(영상 + 필터)을 JPEG data URL 로 캡처
+  getFaceFrame: () => { face: FaceAnchor; active: boolean } | null; // 최신 얼굴 위치 (다른 참가자에게 필터 전송용)
 }
 
 // ----------------------------------------------------
@@ -252,40 +256,12 @@ function parseBaseline(raw: string | null): PostureBaseline | null {
   }
 }
 
-// 거울 모드에서도 글자가 바르게 보이도록 x 좌표 기준으로 좌우 반전해 그리기
-function fillTextUpright(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, mirrored: boolean) {
-  if (!mirrored) {
-    ctx.fillText(text, x, y);
-    return;
-  }
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(-1, 1);
-  ctx.fillText(text, 0, 0);
-  ctx.restore();
-}
-
 // ----------------------------------------------------
-// 랜드마크 및 거북목 얼굴 오버레이 필터 실시간 렌더링
+// 랜드마크(관절 점·어깨선) 렌더링 — 내 화면에만 보임
 // ----------------------------------------------------
-function drawLandmarksAndFilter(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-  landmarks: Landmark[],
-  metrics: PostureMetrics,
-  filterImage: HTMLImageElement | null,
-  mirrored: boolean
-) {
-  ctx.clearRect(0, 0, width, height);
-
-  const nose = landmarks[0];
-  const leftEar = landmarks[7];
-  const rightEar = landmarks[8];
+function drawSkeleton(ctx: CanvasRenderingContext2D, width: number, height: number, landmarks: Landmark[], isSlouch: boolean) {
   const leftShoulder = landmarks[11];
   const rightShoulder = landmarks[12];
-
-  const isSlouch = metrics.status === "danger";
 
   // 1) 기본 골격 뼈대 렌더링 (어깨선)
   if (leftShoulder && rightShoulder) {
@@ -317,90 +293,14 @@ function drawLandmarksAndFilter(
       ctx.stroke();
     }
   });
+}
 
-  // ------------------------------------------------------------
-  // [얼굴 마스크 필터 렌더링] 거북목(isSlouching) 상태일 때 작동
-  // ------------------------------------------------------------
-  if (isSlouch && nose && leftEar && rightEar) {
-    // 귀 사이의 거리를 계산해 얼굴 스케일링 인자(머리 너비)로 활용
-    const earDistance = Math.sqrt(
-      Math.pow(leftEar.x - rightEar.x, 2) +
-      Math.pow(leftEar.y - rightEar.y, 2)
-    );
-
-    // 필터 이미지 가로 세로 치수 결정 (머리 크기에 딱 맞춰 3.2배 크기로 유연 스케일링)
-    const filterWidth = earDistance * width * 3.2;
-    const filterHeight = filterWidth; // 정사각형 이미지 상정
-
-    // 코(Nose)를 중앙 기준으로 오프셋 연산하여 필터 위치 좌표 계산
-    // 코가 얼굴의 약간 하부에 위치해 있으므로, 필터 Y 좌표를 약간 위로(y 치수의 10%가량) 당겨 정확히 얼굴 전체를 덮도록 유연 조율합니다.
-    const filterX = nose.x * width - filterWidth / 2;
-    const filterY = nose.y * height - filterHeight * 0.58;
-
-    if (filterImage && filterImage.complete) {
-      // A) 캐싱된 이미지 리소스(/filter.png)가 존재하고 전송 완료되었을 때 드로잉
-      ctx.drawImage(filterImage, filterX, filterY, filterWidth, filterHeight);
-    } else {
-      // B) [최고 품질 Fallback] 이미지가 준비 중이거나 존재하지 않을 때,
-      // 캔버스 자체 벡터 그래픽 엔진을 가동해 아주 멋진 공상과학(Sci-Fi) 형태의 '거북목 감지 경보 타겟 홀로그램 링'과 안내 메시지를 정렬해 렌더링합니다!
-
-      ctx.save();
-
-      // 얼굴 중심 주위에 홀로그램 타겟 링 그리기
-      ctx.beginPath();
-      ctx.arc(nose.x * width, nose.y * height - filterHeight * 0.08, filterWidth * 0.45, 0, 2 * Math.PI);
-      ctx.strokeStyle = "rgba(239, 110, 110, 0.4)";
-      ctx.lineWidth = 5;
-      ctx.stroke();
-
-      // 빨간 경보 점선 외부 링
-      ctx.beginPath();
-      ctx.arc(nose.x * width, nose.y * height - filterHeight * 0.08, filterWidth * 0.55, 0, 2 * Math.PI);
-      ctx.strokeStyle = "#ef4444";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([8, 6]);
-      ctx.stroke();
-
-      // 타겟 십자 정렬선 그리기
-      ctx.setLineDash([]);
-      ctx.strokeStyle = "rgba(239, 68, 68, 0.6)";
-      ctx.lineWidth = 1.5;
-      // 가로선
-      ctx.beginPath();
-      ctx.moveTo(nose.x * width - filterWidth * 0.65, nose.y * height - filterHeight * 0.08);
-      ctx.lineTo(nose.x * width + filterWidth * 0.65, nose.y * height - filterHeight * 0.08);
-      ctx.stroke();
-      // 세로선
-      ctx.beginPath();
-      ctx.moveTo(nose.x * width, nose.y * height - filterHeight * 0.08 - filterHeight * 0.65);
-      ctx.lineTo(nose.x * width, nose.y * height - filterHeight * 0.08 + filterHeight * 0.65);
-      ctx.stroke();
-
-      // 텍스트 경고 스캔 배너 오버레이 (얼굴 바로 윗단에 띄우기)
-      ctx.fillStyle = "rgba(239, 68, 68, 0.95)";
-      const bannerW = 200;
-      const bannerH = 34;
-      const bannerX = nose.x * width - bannerW / 2;
-      const bannerY = nose.y * height - filterHeight * 0.72;
-
-      ctx.beginPath();
-      ctx.roundRect(bannerX, bannerY, bannerW, bannerH, 8);
-      ctx.fill();
-
-      ctx.font = "bold 12px monospace";
-      ctx.fillStyle = "#ffffff";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      fillTextUpright(ctx, "⚠️ DETECT SLOUCHING! ⚠️", nose.x * width, bannerY + bannerH / 2, mirrored);
-
-      // 하단 복귀 권장 안내선
-      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-      ctx.font = "bold 11px sans-serif";
-      fillTextUpright(ctx, "어깨를 펴고 머리를 뒤로 미세요!", nose.x * width, bannerY + bannerH + 15, mirrored);
-
-      ctx.restore();
-    }
-  }
+// 필터 위치 기준점 (코·양쪽 귀가 보일 때만)
+function toFaceAnchor(landmarks: Landmark[]): FaceAnchor | null {
+  const [nose, leftEar, rightEar] = [landmarks[0], landmarks[7], landmarks[8]];
+  if (!nose || !leftEar || !rightEar) return null;
+  if ([nose, leftEar, rightEar].some((p) => (p.visibility ?? 1) < 0.5)) return null;
+  return { nose: { x: nose.x, y: nose.y }, leftEar: { x: leftEar.x, y: leftEar.y }, rightEar: { x: rightEar.x, y: rightEar.y } };
 }
 
 function describeStartError(err: unknown): string {
@@ -413,7 +313,7 @@ function describeStartError(err: unknown): string {
   return err instanceof Error && err.message ? err.message : "카메라 및 AI 자세 정렬 모듈 시동에 실패했습니다.";
 }
 
-export function usePostureDetection({ mirrored = true }: UsePostureDetectionOptions = {}): UsePostureDetectionReturn {
+export function usePostureDetection({ mirrored = true, filterId = "turtle", filterMode = "slouch" }: UsePostureDetectionOptions = {}): UsePostureDetectionReturn {
   // HTML 엘리먼트 참조를 위한 Ref
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -426,8 +326,13 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
   const smoothedRef = useRef<PostureFeatures | null>(null); // 흔들림 완화된 최신 특징값
   const calibrationRef = useRef<{ startedAt: number; samples: PostureFeatures[] } | null>(null);
 
-  // 캔버스 오버레이 마스크 필터 이미지 캐싱 Ref
-  const filterImageRef = useRef<HTMLImageElement | null>(null);
+  // 렌더 루프에서 최신 필터 설정을 읽기 위한 Ref
+  const filterRef = useRef({ filterId, filterMode });
+  useEffect(() => {
+    filterRef.current = { filterId, filterMode };
+  }, [filterId, filterMode]);
+  // 매 프레임 갱신되는 얼굴 위치 + 필터 표시 여부
+  const faceFrameRef = useRef<{ face: FaceAnchor; active: boolean } | null>(null);
 
   // 상태 관리
   const [landmarks, setLandmarks] = useState<Landmark[] | null>(null);
@@ -447,21 +352,6 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
   useEffect(() => {
     baselineRef.current = baseline;
   }, [baseline]);
-
-  // ----------------------------------------------------
-  // 1. 컴포넌트 마운트 시 필터용 이미지 사전에 로드
-  // ----------------------------------------------------
-  useEffect(() => {
-    const img = new Image();
-    img.src = "/filter.png";
-    img.onload = () => {
-      filterImageRef.current = img;
-    };
-    img.onerror = () => {
-      // 이미지 미배치 상태일 때 수동 드로잉 Fallback 처리용으로 유지
-      console.warn("필터 이미지(/filter.png)를 찾을 수 없습니다. 벡터 경고 오버레이 Fallback이 대신 가동됩니다.");
-    };
-  }, []);
 
   // ----------------------------------------------------
   // 2. MediaPipe PoseLandmarker 비동기 로드 및 초기화
@@ -563,8 +453,14 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
           }
 
           // 캔버스 위에 골격 뼈대 및 어깨 수평선, 슬라우칭 필터 실시간 렌더링 (매 프레임)
+          const face = currentLandmarks ? toFaceAnchor(currentLandmarks) : null;
+          const { filterId: currentFilter, filterMode: currentMode } = filterRef.current;
+          const active = !!face && !!analysis && (currentMode === "always" || analysis.metrics.status === "danger");
+          faceFrameRef.current = face ? { face, active } : null;
           if (currentLandmarks && analysis) {
-            drawLandmarksAndFilter(ctx, canvas.width, canvas.height, currentLandmarks, analysis.metrics, filterImageRef.current, mirrored);
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawSkeleton(ctx, canvas.width, canvas.height, currentLandmarks, analysis.metrics.status === "danger");
+            if (face && active) drawFilter(ctx, canvas.width, canvas.height, face, currentFilter, { mirrored, time: timestamp });
           } else {
             // 사람이 감지되지 않는 경우 화면 청소
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -620,6 +516,7 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
     setMetrics(null);
     setIsSlouching(false);
     smoothedRef.current = null;
+    faceFrameRef.current = null;
     calibrationRef.current = null;
     setIsCalibrating(false);
   }, []);
@@ -709,9 +606,13 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
       ctx.scale(-1, 1);
     }
     ctx.drawImage(video, 0, 0, width, height);
-    ctx.drawImage(overlay, 0, 0, width, height);
+    // 관절 점은 빼고 필터만 합성 (스냅샷은 필터가 보이는 순간에만 찍히므로 항상 그림)
+    const frame = faceFrameRef.current;
+    if (frame) drawFilter(ctx, width, height, frame.face, filterRef.current.filterId, { mirrored, time: performance.now() });
     return canvas.toDataURL("image/jpeg", SNAPSHOT_JPEG_QUALITY);
   }, [mirrored]);
+
+  const getFaceFrame = useCallback(() => faceFrameRef.current, []);
 
   // ----------------------------------------------------
   // 7. 언마운트 시 카메라 정지 및 MediaPipe 모델 메모리 해제
@@ -749,5 +650,6 @@ export function usePostureDetection({ mirrored = true }: UsePostureDetectionOpti
     calibrate,
     clearCalibration,
     captureSnapshot,
+    getFaceFrame,
   };
 }
