@@ -43,7 +43,6 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const { room, members, snapshots, rtcSession, isJoined, isLoading, notFound, error, serverOffsetMs } = useStudyRoom(roomId, uid, nickname)
   const { remainingMs, serverNow } = useSharedTimer(room, serverOffsetMs)
   const [copied, setCopied] = useState(false)
-  const [isLeaving, setIsLeaving] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const isRoomReady = room !== null
   const isFocusing = room?.timer.status === 'running' && room.timer.mode === 'work'
@@ -51,11 +50,13 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   // 스냅샷 공유는 사용자가 직접 켜야 함 (입장할 때마다 꺼진 상태로 시작)
   const [shareSnapshots, setShareSnapshots] = useState(false)
 
+  const [isLeaving, setIsLeaving] = useState(false)
+
   // 내 카메라 + 자세 감지, 참가자끼리 캠 영상 공유 (P2P)
   const { filterId, filterMode, setFilterId, setFilterMode } = useFilterSettings()
   const detection = usePostureDetection({ filterId, filterMode })
   const localTrack = detection.stream?.getVideoTracks()[0] ?? null
-  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined)
+  const { remoteStreams, peerStates, broadcastFace, getRemoteFace } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving)
   const myMember = members.find((m) => m.uid === uid)
   const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
 
@@ -119,6 +120,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     if (isLeaving) return
     setIsLeaving(true)
     detection.stopDetection()
+    await new Promise((resolve) => setTimeout(resolve, 0)) // 영상 연결이 먼저 닫히도록 한 번 렌더링
     if (user) {
       const token = await user.getIdToken().catch(() => null)
       if (token) await leaveRoomForGood(roomId, user.uid, token)
