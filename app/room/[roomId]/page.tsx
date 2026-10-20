@@ -1,6 +1,6 @@
 'use client'
 
-import { use, useCallback, useEffect, useRef, useState } from 'react'
+import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -8,9 +8,12 @@ import { Icon } from '@/components/Icon'
 import { TimerPanel } from '@/components/TimerPanel'
 import { VideoTile, type ParticipantStatus } from '@/components/VideoTile'
 import { PosturePanel } from '@/components/PosturePanel'
+import { MediaControls } from '@/components/MediaControls'
+import { ChatPanel } from '@/components/ChatPanel'
+import { RemoteAudio } from '@/components/RemoteAudio'
 import { FirebaseSetupNotice } from '@/components/FirebaseSetupNotice'
 import { isFirebaseConfigured } from '@/lib/firebase'
-import { ONLINE_THRESHOLD_MS, deleteSnapshot, leaveRoomForGood, shareSnapshot, updateCameraOn, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
+import { ONLINE_THRESHOLD_MS, deleteSnapshot, leaveRoomForGood, shareSnapshot, updateCameraOn, updateMicOn, updatePosture, validateNickname, type Member, type PostureStatus, type Room } from '@/lib/room'
 import { useAnonymousUser } from '@/hooks/useAnonymousUser'
 import { useNickname } from '@/hooks/useNickname'
 import { useStudyRoom } from '@/hooks/useStudyRoom'
@@ -21,6 +24,9 @@ import { usePostureReporter } from '@/hooks/usePostureReporter'
 import { useMeshVideo } from '@/hooks/useMeshVideo'
 import { useFilterSettings } from '@/hooks/useFilterSettings'
 import { encodeFaceFrame } from '@/lib/filters'
+import { useMicrophone } from '@/hooks/useMicrophone'
+import { useSpeaking } from '@/hooks/useSpeaking'
+import { useChat } from '@/hooks/useChat'
 
 // heartbeat 가 이 시간 이상 끊긴 참가자는 목록에서 숨깁니다 (ONLINE_THRESHOLD_MS ~ 이 값 사이는 '자리 비움')
 const HIDE_AFTER_MS = 10 * 60_000
@@ -65,9 +71,39 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const { filterId, filterMode, setFilterId, setFilterMode } = useFilterSettings()
   const detection = usePostureDetection({ filterId, filterMode })
   const localTrack = detection.stream?.getVideoTracks()[0] ?? null
-  const { remoteStreams, peerStates, broadcastFace, getRemoteFace, getPeerStats } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving)
+  const mic = useMicrophone()
+  const { remoteStreams, remoteAudio, peerStates, broadcastFace, getRemoteFace, getPeerStats } = useMeshVideo(roomId, uid, rtcSession, members, localTrack, isJoined && !isLeaving, mic.track)
   const myMember = members.find((m) => m.uid === uid)
   const isMyCameraSynced = myMember?.cameraOn === detection.isDetecting
+  const isMyMicSynced = (myMember?.micOn ?? false) === mic.isOn
+
+  // 집중 시간이 시작되면 마이크 자동으로 끄기 (다시 켜는 것은 가능)
+  const { stop: stopMic } = mic
+  const wasFocusingRef = useRef(isFocusing)
+  useEffect(() => {
+    if (isFocusing && !wasFocusingRef.current) stopMic()
+    wasFocusingRef.current = isFocusing
+  }, [isFocusing, stopMic])
+
+  // 말하는 중 표시 (내 마이크 + 다른 참가자 음성)
+  const myMicStream = useMemo(() => (mic.track ? new MediaStream([mic.track]) : null), [mic.track])
+  const isMeSpeaking = useSpeaking(myMicStream)
+  const [speaking, setSpeaking] = useState<Record<string, boolean>>({})
+  const handleSpeaking = useCallback((id: string, value: boolean) => {
+    setSpeaking((prev) => (prev[id] === value ? prev : { ...prev, [id]: value }))
+  }, [])
+  // 브라우저가 소리 자동재생을 막으면 버튼으로 다시 재생
+  const [isAudioBlocked, setIsAudioBlocked] = useState(false)
+  const [audioUnlockKey, setAudioUnlockKey] = useState(0)
+  const handleAudioBlocked = useCallback(() => setIsAudioBlocked(true), [])
+
+  // 사이드바 탭 (내 자세 / 채팅)
+  const [asideTab, setAsideTab] = useState<'posture' | 'chat'>('posture')
+  const chat = useChat(roomId, uid, nickname, isJoined, asideTab === 'chat')
+  function switchTab(tab: 'posture' | 'chat') {
+    if (asideTab === 'chat' && tab !== 'chat') chat.markRead()
+    setAsideTab(tab)
+  }
 
   // 내 얼굴 위치와 고른 필터를 초당 10번 P2P 로 전송 → 다른 참가자 화면에서 내 얼굴에 필터가 그려짐
   const { getFaceFrame, isDetecting } = detection
@@ -85,6 +121,12 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     if (!uid || !myMember || isMyCameraSynced) return
     updateCameraOn(roomId, uid, detection.isDetecting).catch((err) => console.error('카메라 상태 동기화 실패:', err))
   }, [roomId, uid, myMember, isMyCameraSynced, detection.isDetecting])
+
+  // 마이크 켜짐 여부를 방에 알림 (타일의 마이크 아이콘)
+  useEffect(() => {
+    if (!uid || !myMember || isMyMicSynced) return
+    updateMicOn(roomId, uid, mic.isOn).catch((err) => console.error('마이크 상태 동기화 실패:', err))
+  }, [roomId, uid, myMember, isMyMicSynced, mic.isOn])
 
   useEffect(() => { if (isRoomReady) heading.current?.focus() }, [isRoomReady])
 
@@ -129,6 +171,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     if (isLeaving) return
     setIsLeaving(true)
     detection.stopDetection()
+    mic.stop()
     await new Promise((resolve) => setTimeout(resolve, 0)) // 영상 연결이 먼저 닫히도록 한 번 렌더링
     if (user) {
       const token = await user.getIdToken().catch(() => null)
@@ -177,25 +220,43 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
       </div>
       <button className="leave-button" onClick={leave}><Icon name="door" size={17} />방 나가기</button>
     </div>
+    {isAudioBlocked && <button type="button" className="audio-unlock" onClick={() => { setIsAudioBlocked(false); setAudioUnlockKey((k) => k + 1) }}><Icon name="mic" size={15} />참여자 목소리를 들으려면 눌러 주세요</button>}
+    {/* 다른 참가자 목소리 (화면에 보이지 않음) */}
+    {tiles.filter((t) => !t.isMe && t.status !== 'away' && remoteAudio[t.member.uid]).map(({ member }) =>
+      <RemoteAudio key={member.uid} id={member.uid} stream={remoteAudio[member.uid]} unlockKey={audioUnlockKey} onBlocked={handleAudioBlocked} onSpeaking={handleSpeaking} />)}
     <div className="stage-layout">
       <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
         {tiles.map(({ member, isMe, status }) => isMe
-          ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]}>
+          ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]} micOn={mic.isOn} isSpeaking={isMeSpeaking}>
               <video ref={detection.videoRef} playsInline muted />
               <canvas ref={detection.canvasRef} />
             </VideoTile>
-          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} getStats={getPeerStats} showStats={showStats} />)}
+          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} getStats={getPeerStats} showStats={showStats} micOn={!!member.micOn && status !== 'away'} isSpeaking={!!speaking[member.uid]} />)}
         {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
       </section>
       <aside className="stage-aside">
-        <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
-        <PosturePanel
-          metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error} onToggleCamera={detection.toggleDetection}
-          isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
-          filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
-          showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
-          shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
+        <MediaControls
+          cameraOn={detection.isDetecting} cameraLoading={detection.isModelLoading} onToggleCamera={detection.toggleDetection}
+          micOn={mic.isOn} micStarting={mic.isStarting} micError={mic.error} onToggleMic={mic.toggle} isFocusing={isFocusing}
         />
+        <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
+        <div className="aside-tabs" role="tablist" aria-label="사이드바">
+          <button type="button" role="tab" aria-selected={asideTab === 'posture'} onClick={() => switchTab('posture')}><Icon name="leaf" size={15} />내 자세</button>
+          <button type="button" role="tab" aria-selected={asideTab === 'chat'} onClick={() => switchTab('chat')}>
+            <Icon name="chat" size={15} />채팅
+            {/* 집중 시간에는 알림 배지를 숨김 */}
+            {chat.unread > 0 && !isFocusing && <span className="tab-badge" aria-label={`읽지 않은 메시지 ${chat.unread}개`}>{chat.unread > 99 ? '99+' : chat.unread}</span>}
+          </button>
+        </div>
+        {asideTab === 'posture'
+          ? <PosturePanel
+              metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error}
+              isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
+              filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
+              showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
+              shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
+            />
+          : <ChatPanel messages={chat.messages} myUid={uid} isFocusing={isFocusing} onSend={chat.send} />}
       </aside>
     </div>
   </main>

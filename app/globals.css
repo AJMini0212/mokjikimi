@@ -419,3 +419,41 @@ svg { flex-shrink: 0; }
 .tile-stats { position: absolute; top: 8px; left: 8px; right: 8px; @apply flex flex-col gap-0.5; background: rgba(20, 32, 25, 0.72); color: #f3f6ee; border-radius: 8px; padding: 6px 9px; font-size: 10.5px; line-height: 1.5; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 .stats-toggle { @apply inline-flex items-center gap-1; margin-top: 12px; font-size: 11px; color: #5f7a4f; text-decoration: underline; }
 .stats-toggle[aria-pressed=true] { color: #2b6048; font-weight: 700; }
+
+/* 카메라·마이크 버튼 */
+.media-controls { background: #fffefa; border: 1px solid #e0e6d6; border-radius: 16px; padding: 14px; }
+.media-buttons { @apply grid grid-cols-2 gap-2; }
+.media-button { @apply flex flex-col items-center justify-center gap-1.5; min-height: 66px; border-radius: 11px; border: 1px solid #dce4d0; background: #f6f8f1; color: #4f5f45; font-size: 12px; font-weight: 600; }
+.media-button:hover:not(:disabled) { background: #eef2e6; }
+.media-button.is-on { background: #2b6048; border-color: #2b6048; color: #fff; }
+.media-button.is-on:hover:not(:disabled) { background: #204b38; }
+.media-controls .panel-note { margin-top: 10px; }
+
+/* 사이드바 탭 */
+.aside-tabs { @apply grid grid-cols-2; background: #f0f3e9; border-radius: 11px; padding: 4px; gap: 4px; }
+.aside-tabs button { @apply inline-flex items-center justify-center gap-1.5; position: relative; padding: 9px 4px; border-radius: 8px; font-size: 12px; color: #6b7a59; }
+.aside-tabs button[aria-selected=true] { background: #fffefa; color: #2b6048; font-weight: 700; box-shadow: 0 1px 4px #1d40240d; }
+.tab-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #d9534f; color: #fff; font-size: 10px; font-weight: 800; line-height: 18px; text-align: center; }
+
+/* 채팅 */
+.chat-panel { @apply flex flex-col; background: #fffefa; border: 1px solid #e0e6d6; border-radius: 16px; padding: 12px; height: min(460px, 60vh); }
+.chat-focus-note { @apply flex items-center gap-1.5; font-size: 11px; color: #6b7a59; background: #f0f3e8; border-radius: 8px; padding: 7px 9px; margin-bottom: 8px; }
+.chat-list { @apply flex flex-col gap-2; flex: 1; overflow-y: auto; padding: 4px 2px; list-style: none; margin: 0; }
+.chat-empty { font-size: 12px; color: #7a8670; text-align: center; margin: auto 0; line-height: 1.7; }
+.chat-message { @apply flex flex-col items-start; max-width: 85%; }
+.chat-message.mine { align-self: flex-end; @apply items-end; }
+.chat-author { font-size: 11px; font-weight: 700; color: #4f6b43; margin: 0 0 2px 4px; }
+.chat-bubble { background: #f0f3e8; color: #253e30; border-radius: 12px 12px 12px 4px; padding: 7px 11px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message.mine .chat-bubble { background: #2b6048; color: #fff; border-radius: 12px 12px 4px 12px; }
+.chat-time { font-size: 10px; color: #8a9586; margin: 2px 4px 0; }
+.chat-form { @apply flex gap-2; border-top: 1px solid #edf0e5; padding-top: 10px; margin-top: 6px; }
+.chat-form input { flex: 1; min-width: 0; height: 42px; border-radius: 9px; border: 1px solid #dde3d7; background: #fffefa; padding: 0 12px; font-size: 13px; color: #253e30; }
+.chat-form input:focus { border-color: #759168; outline: none; }
+.chat-form .primary-button { min-height: 42px; width: 46px; padding: 0; }
+
+/* 마이크 표시 · 말하는 중 */
+.tile-mic { @apply inline-flex items-center justify-center; width: 18px; height: 18px; border-radius: 50%; background: #e9ecdf; color: #8a9586; }
+.tile-mic.on { background: #2b6048; color: #fff; }
+.video-tile.is-speaking { box-shadow: 0 0 0 3px #4caf6a, 0 0 0 7px #d4ecd8; }
+.video-tile.is-speaking.is-slouching { box-shadow: 0 0 0 3px #d97a62, 0 0 0 7px #d4ecd8; }
+.audio-unlock { @apply flex items-center justify-center gap-2 w-full; margin-bottom: 12px; padding: 10px; border-radius: 10px; background: #fff4d6; border: 1px solid #ecd9a4; color: #7a5d1d; font-size: 12px; font-weight: 700; }

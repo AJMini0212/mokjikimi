@@ -53,6 +53,21 @@ service cloud.firestore {
           && (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
       }
 
+      // 채팅: 참가자만 작성(본인 이름으로, 300자 이하), 수정·삭제 불가 (방이 삭제될 때 서버가 함께 삭제)
+      match /messages/{messageId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && isMember(roomId)
+          && request.resource.data.keys().hasOnly(['uid', 'nickname', 'text', 'createdAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() <= 12
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.createdAt == request.time;
+      }
+
       // 자세 스냅샷: 본인만 작성/삭제, 작은 JPEG data URL 만 허용 (약 75KB 이하)
       match /snapshots/{uid} {
         allow read: if signedIn();
