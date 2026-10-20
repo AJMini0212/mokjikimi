@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PostureStatus } from '@/lib/room'
-import type { PeerState } from '@/hooks/useMeshVideo'
+import type { PeerState, PeerStats } from '@/hooks/useMeshVideo'
 import { drawFilter, type FaceFrame } from '@/lib/filters'
 import { Avatar, avatarFor } from './Avatar'
 import { Icon } from './Icon'
@@ -27,6 +27,8 @@ interface Props {
   stream?: MediaStream // 다른 참가자의 영상
   peerState?: PeerState
   getFace?: (id: string) => FaceFrame | null // 참가자의 최신 얼굴 위치 (필터 그리기용)
+  getStats?: (id: string) => Promise<PeerStats | null> // 연결 진단 정보
+  showStats?: boolean
   children?: ReactNode // 내 타일: 자세 감지용 video/canvas
 }
 
@@ -71,13 +73,32 @@ function RemoteVideo({ id, stream, getFace }: { id: string; stream: MediaStream;
   </>
 }
 
+// 연결 진단 표시 (2초마다 갱신)
+function StatsOverlay({ id, getStats }: { id: string; getStats: (id: string) => Promise<PeerStats | null> }) {
+  const [stats, setStats] = useState<PeerStats | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = () => getStats(id).then((s) => { if (alive) setStats(s) }).catch(() => {})
+    load()
+    const timer = setInterval(load, 2000)
+    return () => { alive = false; clearInterval(timer) }
+  }, [id, getStats])
+  if (!stats) return <div className="tile-stats">연결 정보를 불러오는 중…</div>
+  const { recv, send, route } = stats
+  return <div className="tile-stats">
+    <span>받는 영상 {recv ? `${recv.width}×${recv.height} · ${recv.fps}fps · ${recv.kbps}kbps${recv.codec ? ` · ${recv.codec}` : ''}` : '없음'}</span>
+    <span>보내는 영상 {send ? `${send.width}×${send.height} · ${send.fps}fps · ${send.kbps}kbps · 화질 제한: ${send.limitedBy}` : '없음'}</span>
+    <span>연결 {route ? `${route.relay ? 'TURN 중계' : '직접(P2P)'} · ${route.protocol.toUpperCase() || '?'}${route.rttMs !== null ? ` · 지연 ${route.rttMs}ms` : ''}` : '확인 중'}</span>
+  </div>
+}
+
 // 스냅샷은 Firestore 에 저장된 작은 data URL 이라 next/image 최적화가 필요 없음
 function SnapshotImage({ src, nickname }: { src: string; nickname: string }) {
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={src} alt={`${nickname}님의 자세 스냅샷`} className="tile-snapshot" />
 }
 
-export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, children }: Props) {
+export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, getStats, showStats = false, children }: Props) {
   const showRemoteVideo = !isMe && cameraOn && !!stream && peerState === 'connected'
   const showVideo = isMe ? cameraOn : showRemoteVideo
   const isSlouching = cameraOn && posture === 'danger'
@@ -97,6 +118,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
       {isMe ? children : showRemoteVideo && <RemoteVideo id={id} stream={stream!} getFace={getFace} />}
     </div>
     {placeholder && <div className="tile-placeholder">{placeholder}</div>}
+    {showStats && !isMe && getStats && peerState && <StatsOverlay id={id} getStats={getStats} />}
     {isSlouching && <div className="tile-alert" role="status"><span aria-hidden="true">🐢</span>거북목 주의!</div>}
     <div className="tile-footer">
       <span className="tile-name">{nickname}{isMe && <em>나</em>}</span>

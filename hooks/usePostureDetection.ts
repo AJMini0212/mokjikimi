@@ -542,6 +542,9 @@ export function usePostureDetection({ mirrored = true, filterId = "turtle", filt
       });
 
       streamRef.current = stream;
+      // 공유 영상 인코더에 "움직임보다 선명도 우선" 힌트 (공부방 캠은 거의 정지 화면)
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack && "contentHint" in videoTrack) videoTrack.contentHint = "detail";
 
       const video = videoRef.current;
       if (!video) {

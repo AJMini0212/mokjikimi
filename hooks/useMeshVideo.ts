@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Member } from "@/lib/room";
 import { decodeFaceFrame, type FaceFrame } from "@/lib/filters";
-import { deleteSignal, fetchIceServers, sendSignal, subscribeSignals, VIDEO_SEND_LIMITS, type Signal, type SignalType } from "@/lib/rtc";
+import { deleteSignal, fetchIceServers, preferVp9, sendSignal, subscribeSignals, videoSendLimits, type Signal, type SignalType } from "@/lib/rtc";
 
 export type PeerState = "connecting" | "connected" | "failed";
 
@@ -26,16 +26,32 @@ const FAILED_AFTER_ATTEMPTS = 2;
 // 이 시간 넘게 얼굴 정보가 안 오면 필터를 지움 (상대가 카메라를 끄거나 탭을 숨긴 경우)
 const FACE_STALE_MS = 700;
 
-function limitSendQuality(sender: RTCRtpSender) {
+// 전송 화질 상한 적용 + 회선이 좁으면 프레임을 먼저 줄이고 해상도는 유지
+function limitSendQuality(sender: RTCRtpSender, peerCount: number) {
   try {
-    const params = sender.getParameters();
+    const params = sender.getParameters() as RTCRtpSendParameters & { degradationPreference?: string };
     if (!params.encodings || params.encodings.length === 0) return;
-    Object.assign(params.encodings[0], VIDEO_SEND_LIMITS);
+    Object.assign(params.encodings[0], videoSendLimits(peerCount));
+    params.degradationPreference = "maintain-resolution";
     sender.setParameters(params).catch(() => {});
   } catch {
     // 협상 전이라 아직 설정할 수 없는 경우 무시 (협상 후 다시 호출됨)
   }
 }
+
+// ----------------------------------------------------
+// 연결 진단 정보 (타일의 "연결 정보" 표시용)
+// ----------------------------------------------------
+export interface PeerStats {
+  recv: { width: number; height: number; fps: number; kbps: number; codec: string } | null; // 상대 → 나
+  send: { width: number; height: number; fps: number; kbps: number; limitedBy: string } | null; // 나 → 상대
+  route: { relay: boolean; protocol: string; rttMs: number | null } | null;
+}
+
+type Stat = { type: string; id: string; [key: string]: unknown };
+const num = (v: unknown) => (typeof v === "number" ? v : 0);
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const LIMIT_REASON: Record<string, string> = { none: "없음", bandwidth: "회선 대역폭", cpu: "기기 성능", other: "기타" };
 
 // ----------------------------------------------------
 // 참가자끼리 1:1 로 모두 연결하는 메시(mesh) 영상 공유
@@ -53,6 +69,7 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
   const attemptsRef = useRef(new Map<string, number>()); // 상대별 연속 연결 시도 횟수
   // 상대별 최신 얼굴 정보 (초당 약 10회 갱신 → 리렌더 없이 ref 로 보관, 타일 캔버스가 직접 읽음)
   const remoteFacesRef = useRef(new Map<string, { frame: FaceFrame; at: number }>());
+  const statsPrevRef = useRef(new Map<string, { at: number; recvBytes: number; sendBytes: number }>()); // 전송률 계산용 이전 값
 
   // STUN/TURN 서버 정보를 받은 뒤에 연결 시작 (TURN 이 있어야 다른 네트워크끼리 연결 가능)
   const [iceServers, setIceServers] = useState<RTCIceServer[] | null>(null);
@@ -174,6 +191,7 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
   const startOffer = useCallback((remoteUid: string, remoteSession: string) => {
     const peer = createPeer(remoteUid, remoteSession, crypto.randomUUID(), true);
     const transceiver = peer.pc.addTransceiver("video", { direction: "sendrecv" });
+    preferVp9(transceiver);
     // 얼굴 위치는 최신 값만 의미 있으므로 순서 보장·재전송 없이 전송
     attachChannel(peer, peer.pc.createDataChannel("face", { ordered: false, maxRetransmits: 0 }));
     setTimeout(() => {
@@ -209,12 +227,13 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
       const transceiver = peer.pc.getTransceivers()[0];
       if (transceiver) {
         transceiver.direction = "sendrecv";
+        preferVp9(transceiver);
         await transceiver.sender.replaceTrack(localTrackRef.current);
       }
       await peer.pc.setLocalDescription(await peer.pc.createAnswer());
       await send(peer, "answer", peer.pc.localDescription);
       await flushCandidates(peer);
-      if (transceiver) limitSendQuality(transceiver.sender);
+      if (transceiver) limitSendQuality(transceiver.sender, peersRef.current.size);
       return;
     }
 
@@ -223,7 +242,7 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
       await current.pc.setRemoteDescription(payload);
       await flushCandidates(current);
       const sender = current.pc.getTransceivers()[0]?.sender;
-      if (sender) limitSendQuality(sender);
+      if (sender) limitSendQuality(sender, peersRef.current.size);
       return;
     }
 
@@ -281,9 +300,18 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     for (const peer of peersRef.current.values()) {
       const sender = peer.pc.getTransceivers()[0]?.sender;
       if (!sender) continue;
-      sender.replaceTrack(localTrack).then(() => limitSendQuality(sender)).catch(() => {});
+      sender.replaceTrack(localTrack).then(() => limitSendQuality(sender, peersRef.current.size)).catch(() => {});
     }
   }, [localTrack]);
+
+  // 4. 인원이 바뀌면 1명당 화질 상한을 다시 계산
+  const peerCount = Object.keys(peerStates).length;
+  useEffect(() => {
+    for (const peer of peersRef.current.values()) {
+      const sender = peer.pc.getTransceivers()[0]?.sender;
+      if (sender?.track) limitSendQuality(sender, peerCount);
+    }
+  }, [peerCount]);
 
   // 내 얼굴 정보를 연결된 모든 참가자에게 전송
   const broadcastFace = useCallback((message: string) => {
@@ -304,5 +332,34 @@ export function useMeshVideo(roomId: string, uid: string | null, rtcSession: str
     return entry && performance.now() - entry.at < FACE_STALE_MS ? entry.frame : null;
   }, []);
 
-  return { remoteStreams, peerStates, broadcastFace, getRemoteFace };
+  // 상대와의 연결 진단 정보 (약 2초마다 호출하면 전송률이 계산됨)
+  const getPeerStats = useCallback(async (remoteUid: string): Promise<PeerStats | null> => {
+    const peer = peersRef.current.get(remoteUid);
+    if (!peer) return null;
+    const report = await peer.pc.getStats();
+    let inbound: Stat | undefined, outbound: Stat | undefined, pair: Stat | undefined;
+    report.forEach((r: Stat) => {
+      if (r.type === "inbound-rtp" && r.kind === "video") inbound = r;
+      if (r.type === "outbound-rtp" && r.kind === "video") outbound = r;
+      if (r.type === "transport" && r.selectedCandidatePairId) pair = report.get(str(r.selectedCandidatePairId));
+    });
+    if (!pair) report.forEach((r: Stat) => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r; });
+    const local = pair ? (report.get(str(pair.localCandidateId)) as Stat | undefined) : undefined;
+
+    const now = performance.now();
+    const recvBytes = num(inbound?.bytesReceived);
+    const sendBytes = num(outbound?.bytesSent);
+    const prev = statsPrevRef.current.get(remoteUid);
+    statsPrevRef.current.set(remoteUid, { at: now, recvBytes, sendBytes });
+    const kbps = (bytes: number, before: number | undefined) => (prev && now > prev.at && before !== undefined ? Math.max(0, Math.round(((bytes - before) * 8) / (now - prev.at))) : 0);
+    const codec = inbound ? str((report.get(str(inbound.codecId)) as Stat | undefined)?.mimeType).replace("video/", "") : "";
+
+    return {
+      recv: inbound && num(inbound.frameWidth) ? { width: num(inbound.frameWidth), height: num(inbound.frameHeight), fps: Math.round(num(inbound.framesPerSecond)), kbps: kbps(recvBytes, prev?.recvBytes), codec } : null,
+      send: outbound && num(outbound.frameWidth) ? { width: num(outbound.frameWidth), height: num(outbound.frameHeight), fps: Math.round(num(outbound.framesPerSecond)), kbps: kbps(sendBytes, prev?.sendBytes), limitedBy: LIMIT_REASON[str(outbound.qualityLimitationReason)] ?? "없음" } : null,
+      route: pair ? { relay: local?.candidateType === "relay", protocol: str(local?.relayProtocol) || str(local?.protocol), rttMs: typeof pair.currentRoundTripTime === "number" ? Math.round(pair.currentRoundTripTime * 1000) : null } : null,
+    };
+  }, []);
+
+  return { remoteStreams, peerStates, broadcastFace, getRemoteFace, getPeerStats };
 }
