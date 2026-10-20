@@ -95,11 +95,11 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   // 브라우저가 소리 자동재생을 막으면 버튼으로 다시 재생
   const [isAudioBlocked, setIsAudioBlocked] = useState(false)
   const [audioUnlockKey, setAudioUnlockKey] = useState(0)
-  const handleAudioBlocked = useCallback(() => setIsAudioBlocked(true), [])
+  const handleAudioBlocked = useCallback(() => setIsAudioBlocked(true), [setIsAudioBlocked])
 
   // 사이드바 탭 (내 자세 / 채팅)
   const [asideTab, setAsideTab] = useState<'posture' | 'chat'>('posture')
-  const chat = useChat(roomId, uid, nickname, isJoined, asideTab === 'chat')
+  const chat = useChat(roomId, uid, nickname, isJoined, asideTab === 'chat', myMember?.joinedAt?.toMillis() ?? 0)
   function switchTab(tab: 'posture' | 'chat') {
     if (asideTab === 'chat' && tab !== 'chat') chat.markRead()
     setAsideTab(tab)
@@ -222,7 +222,8 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     </div>
     {isAudioBlocked && <button type="button" className="audio-unlock" onClick={() => { setIsAudioBlocked(false); setAudioUnlockKey((k) => k + 1) }}><Icon name="mic" size={15} />참여자 목소리를 들으려면 눌러 주세요</button>}
     {/* 다른 참가자 목소리 (화면에 보이지 않음) */}
-    {tiles.filter((t) => !t.isMe && t.status !== 'away' && remoteAudio[t.member.uid]).map(({ member }) =>
+    {/* 마이크를 켠 참가자만 재생 → 아무도 말하지 않을 때 자동재생 안내가 뜨지 않음 */}
+    {tiles.filter((t) => !t.isMe && t.status !== 'away' && t.member.micOn && remoteAudio[t.member.uid]).map(({ member }) =>
       <RemoteAudio key={member.uid} id={member.uid} stream={remoteAudio[member.uid]} unlockKey={audioUnlockKey} onBlocked={handleAudioBlocked} onSpeaking={handleSpeaking} />)}
     <div className="stage-layout">
       <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
