@@ -97,13 +97,8 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   const [audioUnlockKey, setAudioUnlockKey] = useState(0)
   const handleAudioBlocked = useCallback(() => setIsAudioBlocked(true), [setIsAudioBlocked])
 
-  // 사이드바 탭 (내 자세 / 채팅)
-  const [asideTab, setAsideTab] = useState<'posture' | 'chat'>('posture')
-  const chat = useChat(roomId, uid, nickname, isJoined, asideTab === 'chat', myMember?.joinedAt?.toMillis() ?? 0)
-  function switchTab(tab: 'posture' | 'chat') {
-    if (asideTab === 'chat' && tab !== 'chat') chat.markRead()
-    setAsideTab(tab)
-  }
+  // 채팅은 사이드바 맨 위에 항상 열려 있다
+  const chat = useChat(roomId, uid, nickname, isJoined, true, myMember?.joinedAt?.toMillis() ?? 0)
 
   // 내 얼굴 위치와 고른 필터를 초당 10번 P2P 로 전송 → 다른 참가자 화면에서 내 얼굴에 필터가 그려짐
   const { getFaceFrame, isDetecting } = detection
@@ -237,28 +232,19 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
         {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
       </section>
       <aside className="stage-aside">
+        <ChatPanel messages={chat.messages} myUid={uid} isFocusing={isFocusing} onSend={chat.send} />
         <MediaControls
           cameraOn={detection.isDetecting} cameraLoading={detection.isModelLoading} onToggleCamera={detection.toggleDetection}
           micOn={mic.isOn} micStarting={mic.isStarting} micError={mic.error} onToggleMic={mic.toggle} isFocusing={isFocusing}
         />
         <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
-        <div className="aside-tabs" role="tablist" aria-label="사이드바">
-          <button type="button" role="tab" aria-selected={asideTab === 'posture'} onClick={() => switchTab('posture')}><Icon name="leaf" size={15} />내 자세</button>
-          <button type="button" role="tab" aria-selected={asideTab === 'chat'} onClick={() => switchTab('chat')}>
-            <Icon name="chat" size={15} />채팅
-            {/* 집중 시간에는 알림 배지를 숨김 */}
-            {chat.unread > 0 && !isFocusing && <span className="tab-badge" aria-label={`읽지 않은 메시지 ${chat.unread}개`}>{chat.unread > 99 ? '99+' : chat.unread}</span>}
-          </button>
-        </div>
-        {asideTab === 'posture'
-          ? <PosturePanel
-              metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error}
-              isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
-              filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
-              showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
-              shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
-            />
-          : <ChatPanel messages={chat.messages} myUid={uid} isFocusing={isFocusing} onSend={chat.send} />}
+        <PosturePanel
+          metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error}
+          isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
+          filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
+          showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
+          shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
+        />
       </aside>
     </div>
   </main>

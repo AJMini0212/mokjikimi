@@ -46,7 +46,8 @@ export function ChatPanel({ messages, myUid, isFocusing, onSend }: Props) {
   }
 
   return <section className="chat-panel" aria-label="채팅">
-    {isFocusing && <p className="chat-focus-note"><Icon name="book" size={13} />집중 시간이에요. 새 메시지 알림은 휴식 시간에 보여드려요.</p>}
+    <div className="timer-heading"><h2><Icon name="chat" size={19} />채팅</h2></div>
+    {isFocusing && <p className="chat-focus-note"><Icon name="book" size={13} />집중 시간이에요. 필요한 말만 짧게 남겨 주세요.</p>}
     <ol ref={listRef} className="chat-list" aria-live="polite">
       {messages.length === 0 && <li className="chat-empty">아직 대화가 없어요. 휴식 시간에 가볍게 인사해 보세요!</li>}
       {messages.map((m) => {
