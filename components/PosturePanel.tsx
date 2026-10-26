@@ -1,7 +1,6 @@
 'use client'
 
 import type { PostureMetrics } from '@/hooks/usePostureDetection'
-import { FILTERS, type FilterId, type FilterMode } from '@/lib/filters'
 import { Icon } from './Icon'
 
 const statusText: Record<PostureMetrics['status'], string> = { perfect: '바른 자세', warning: '자세 주의', danger: '거북목!' }
@@ -15,10 +14,6 @@ interface Props {
   isCalibrating: boolean
   calibrationProgress: number
   onCalibrate: () => void
-  filterId: FilterId
-  onFilterChange: (id: FilterId) => void
-  filterMode: FilterMode
-  onFilterModeChange: (mode: FilterMode) => void
   showStats: boolean
   onToggleStats: () => void
   shareSnapshots: boolean
@@ -29,7 +24,7 @@ interface Props {
 
 // 내 카메라·자세 감지 조작 패널 (영상은 캠 그리드의 내 타일에 표시)
 export function PosturePanel(props: Props) {
-  const { metrics, isDetecting, isModelLoading, error, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
+  const { metrics, isDetecting, isModelLoading, error, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
   const confirmDeleteSnapshot = () => {
     if (window.confirm('현재 공유 중인 자세 사진을 지울까요?')) onDeleteSnapshot()
   }
@@ -50,21 +45,7 @@ export function PosturePanel(props: Props) {
           <button className="secondary-button" onClick={onCalibrate}><Icon name="leaf" size={17} />지금 자세를 기준으로 맞추기 (3초)</button>
         </div>)}
 
-    {!isDetecting && !isCalibrating && <p className="panel-note">{isModelLoading ? 'AI 자세 분석 모델을 불러오고 있어요…' : '카메라를 켜면 자세 감지가 시작돼요.'}</p>}
-
-    <fieldset className="filter-picker">
-      <legend>내 얼굴 필터</legend>
-      <div className="filter-grid" role="radiogroup" aria-label="필터 고르기">
-        {FILTERS.map((f) => <button key={f.id} type="button" role="radio" aria-checked={filterId === f.id} className="filter-option" onClick={() => onFilterChange(f.id)}>
-          <span aria-hidden="true">{f.icon}</span>{f.name}
-        </button>)}
-      </div>
-      <div className="filter-mode" role="radiogroup" aria-label="필터 표시 방식">
-        <button type="button" role="radio" aria-checked={filterMode === 'slouch'} onClick={() => onFilterModeChange('slouch')}>거북목일 때만</button>
-        <button type="button" role="radio" aria-checked={filterMode === 'always'} onClick={() => onFilterModeChange('always')}>항상 쓰기</button>
-      </div>
-      <p className="panel-note">{filterMode === 'slouch' ? '자세가 무너지면 필터가 씌워져요. 다른 참여자 화면에도 보여요.' : '필터를 계속 쓰고 있어요. 다른 참여자 화면에도 보여요.'}{!isDetecting && ' 카메라를 켜면 적용돼요.'}</p>
-    </fieldset>
+    {!isDetecting && !isCalibrating && <p className="panel-note">{isModelLoading ? 'AI 자세 분석 모델을 불러오고 있어요…' : '카메라를 켜면 자세 감지가 시작돼요. 필터는 캠 화면 아래에서 고를 수 있어요.'}</p>}
 
     <div className="share-toggle">
       <label>

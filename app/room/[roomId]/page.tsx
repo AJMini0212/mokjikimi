@@ -8,6 +8,7 @@ import { Icon } from '@/components/Icon'
 import { TimerPanel } from '@/components/TimerPanel'
 import { VideoTile, type ParticipantStatus } from '@/components/VideoTile'
 import { PosturePanel } from '@/components/PosturePanel'
+import { FilterDock } from '@/components/FilterDock'
 import { MediaControls } from '@/components/MediaControls'
 import { ChatPanel } from '@/components/ChatPanel'
 import { RemoteAudio } from '@/components/RemoteAudio'
@@ -222,15 +223,18 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     {tiles.filter((t) => !t.isMe && t.status !== 'away' && t.member.micOn && remoteAudio[t.member.uid]).map(({ member }) =>
       <RemoteAudio key={member.uid} id={member.uid} stream={remoteAudio[member.uid]} unlockKey={audioUnlockKey} onBlocked={handleAudioBlocked} onSpeaking={handleSpeaking} />)}
     <div className="stage-layout">
-      <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
-        {tiles.map(({ member, isMe, status }) => isMe
-          ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]} micOn={mic.isOn} isSpeaking={isMeSpeaking}>
-              <video ref={detection.videoRef} playsInline muted />
-              <canvas ref={detection.canvasRef} />
-            </VideoTile>
-          : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} getStats={getPeerStats} showStats={showStats} micOn={!!member.micOn && status !== 'away'} isSpeaking={!!speaking[member.uid]} />)}
-        {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
-      </section>
+      <div className="stage-board">
+        <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
+          {tiles.map(({ member, isMe, status }) => isMe
+            ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]} micOn={mic.isOn} isSpeaking={isMeSpeaking}>
+                <video ref={detection.videoRef} playsInline muted />
+                <canvas ref={detection.canvasRef} />
+              </VideoTile>
+            : <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} status={status} posture={status === 'away' ? null : member.posture} cameraOn={member.cameraOn && status !== 'away'} snapshotUrl={snapshots[member.uid]} stream={remoteStreams[member.uid]} peerState={peerStates[member.uid]} getFace={getRemoteFace} getStats={getPeerStats} showStats={showStats} micOn={!!member.micOn && status !== 'away'} isSpeaking={!!speaking[member.uid]} />)}
+          {tiles.length === 1 && <div className="invite-tile"><Icon name="users" size={22} /><strong>함께 공부할 친구를 불러 보세요</strong><p>방 코드 <b>{room.id}</b>를 알려주거나 초대 링크를 보내면 서로의 캠 화면이 여기에 보여요.</p><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button></div>}
+        </section>
+        <FilterDock filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode} isDetecting={detection.isDetecting} />
+      </div>
       <aside className="stage-aside">
         <ChatPanel messages={chat.messages} myUid={uid} isFocusing={isFocusing} onSend={chat.send} />
         <MediaControls
@@ -241,7 +245,6 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
         <PosturePanel
           metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error}
           isCalibrated={detection.isCalibrated} isCalibrating={detection.isCalibrating} calibrationProgress={detection.calibrationProgress} onCalibrate={detection.calibrate}
-          filterId={filterId} onFilterChange={setFilterId} filterMode={filterMode} onFilterModeChange={setFilterMode}
           showStats={showStats} onToggleStats={() => setShowStats((v) => !v)}
           shareSnapshots={shareSnapshots} onShareSnapshotsChange={handleShareSnapshotsChange} hasSharedSnapshot={!!snapshots[uid]} onDeleteSnapshot={handleDeleteSnapshot}
         />
