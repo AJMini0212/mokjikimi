@@ -52,6 +52,8 @@ svg { flex-shrink: 0; }
 .tabs button[aria-selected=true] { background: #fffefa; color: #305e43; font-weight: 700; box-shadow: 0 1px 4px #24452b09; border-color: #e4e8dc; }
 .field { margin-bottom: 22px; }
 .field label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 9px; }
+.field-label-row { @apply flex items-start justify-between gap-3; }
+.field-label-row > span { color: #7a8670; font-size: 11px; font-variant-numeric: tabular-nums; }
 .field input, .field select { width: 100%; height: 48px; border-radius: 8px; border: 1px solid #dde3d7; background: #fffefa; padding: 0 13px; font-size: 13px; color: #354c3c; transition: border-color .2s; }
 .field input::placeholder { color: #737e68; }
 .field input:hover, .field select:hover { border-color: #a2b29a; }
@@ -233,9 +235,17 @@ svg { flex-shrink: 0; }
 .field select { appearance: none; cursor: pointer; background-image: linear-gradient(45deg, transparent 50%, #7a8d68 50%), linear-gradient(135deg, #7a8d68 50%, transparent 50%); background-position: calc(100% - 18px) 21px, calc(100% - 13px) 21px; background-size: 5px 5px; background-repeat: no-repeat; }
 .copy-button { @apply inline-flex items-center gap-1; min-height: 26px; padding: 3px 8px; border-radius: 5px; border: 1px solid #dce3d2; background: #fffefa; color: #5f7a4f; font-size: 11px; font-weight: 600; }
 .copy-button:hover { background: #eff2e8; }
+.connection-status { @apply inline-flex items-center gap-1.5; color: #8a7a55; font-weight: 600; }
+.connection-status i { width: 6px; height: 6px; border-radius: 50%; background: #c09a4d; }
+.connection-status.is-connected { color: #4f7c3f; }
+.connection-status.is-connected i { background: #63a34a; }
+.inline-error { color: #a04433; }
 .state-panel { max-width: 440px; margin: 40px auto 0; }
 .state-panel .entry-heading { margin-bottom: 24px; }
 .state-panel .primary-button { text-decoration: none; }
+.state-panel > .primary-button { margin-top: 20px; }
+.state-actions { @apply flex flex-col gap-2; margin-top: 20px; }
+.state-actions .primary-button { margin-top: 0; }
 .setup-banner { @apply flex items-start gap-2.5; border: 1px solid #e6d9bf; border-radius: 10px; background: #faf5e8; padding: 16px 18px; color: #7d6a45; font-size: 12px; line-height: 1.9; }
 .setup-banner code { background: #f1e8d3; padding: 1px 5px; border-radius: 4px; font-size: 11px; }
 .setup-banner svg { margin-top: 4px; }
@@ -447,8 +457,10 @@ svg { flex-shrink: 0; }
 .chat-message.mine .chat-bubble { background: #2b6048; color: #fff; border-radius: 12px 12px 4px 12px; }
 .chat-time { font-size: 10px; color: #8a9586; margin: 2px 4px 0; }
 .chat-form { @apply flex gap-2; border-top: 1px solid #edf0e5; padding-top: 10px; margin-top: 6px; }
-.chat-form input { flex: 1; min-width: 0; height: 42px; border-radius: 9px; border: 1px solid #dde3d7; background: #fffefa; padding: 0 12px; font-size: 13px; color: #253e30; }
+.chat-input-wrap { position: relative; flex: 1; min-width: 0; }
+.chat-form input { width: 100%; min-width: 0; height: 42px; border-radius: 9px; border: 1px solid #dde3d7; background: #fffefa; padding: 0 54px 0 12px; font-size: 13px; color: #253e30; }
 .chat-form input:focus { border-color: #759168; outline: none; }
+.chat-count { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: #899281; font-size: 10px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .chat-form .primary-button { min-height: 42px; width: 46px; padding: 0; }
 
 /* 마이크 표시 · 말하는 중 */

@@ -169,6 +169,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   // 방 나가기: 마지막 접속자면 서버가 방을 통째로 삭제
   async function leave() {
     if (isLeaving) return
+    if (!window.confirm('스터디룸에서 나갈까요? 마지막 참여자라면 방과 채팅 기록이 함께 삭제돼요.')) return
     setIsLeaving(true)
     detection.stopDetection()
     mic.stop()
@@ -195,7 +196,7 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
   if (!isFirebaseConfigured) return <StatePanel title="스터디룸"><FirebaseSetupNotice /></StatePanel>
 
   const statusMessage = authError ?? error
-  if (statusMessage) return <StatePanel title="연결에 문제가 생겼어요"><p className="field-error">{statusMessage}</p><BackToLobby /></StatePanel>
+  if (statusMessage) return <StatePanel title="연결에 문제가 생겼어요"><p className="field-error" role="alert">{statusMessage}</p><div className="state-actions"><button type="button" className="secondary-button" onClick={() => window.location.reload()}><Icon name="reset" size={17} />다시 연결하기</button><BackToLobby /></div></StatePanel>
 
   if (!nickname) return <StatePanel title="스터디룸에 입장하기" description={`방 코드 ${roomId}`}><NicknameForm onSubmit={setNickname} /></StatePanel>
 
@@ -216,9 +217,9 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
     <div className="stage-header">
       <div className="min-w-0">
         <div className="room-title"><span className="room-symbol"><Icon name="book" size={22} /></span><h1 ref={heading} tabIndex={-1}>{room.name}</h1></div>
-        <div className="room-meta"><span>방 코드 <strong>{room.id}</strong></span><span className="meta-divider" /><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button><span className="meta-divider" /><span><Icon name="users" size={13} /> 지금 {onlineCount}명</span></div>
+        <div className="room-meta"><span>방 코드 <strong>{room.id}</strong></span><span className="meta-divider" /><button className="copy-button" onClick={copyInviteLink}><Icon name={copied ? 'check' : 'link'} size={13} />{copied ? '복사했어요' : '초대 링크 복사'}</button><span className="meta-divider" /><span><Icon name="users" size={13} /> 지금 {onlineCount}명</span><span className={`connection-status ${isJoined ? 'is-connected' : ''}`} role="status" aria-live="polite"><i />{isJoined ? '실시간 연결됨' : '연결 중…'}</span></div>
       </div>
-      <button className="leave-button" onClick={leave}><Icon name="door" size={17} />방 나가기</button>
+      <button className="leave-button" onClick={leave} disabled={isLeaving}><Icon name="door" size={17} />방 나가기</button>
     </div>
     {isAudioBlocked && <button type="button" className="audio-unlock" onClick={() => { setIsAudioBlocked(false); setAudioUnlockKey((k) => k + 1) }}><Icon name="mic" size={15} />참여자 목소리를 들으려면 눌러 주세요</button>}
     {/* 다른 참가자 목소리 (화면에 보이지 않음) */}
@@ -273,7 +274,7 @@ function StatePanel({ title, description, children }: { title: string; descripti
 }
 
 function BackToLobby() {
-  return <Link href="/" className="primary-button w-full" style={{ marginTop: 20 }}>대기실로 돌아가기<Icon name="arrow" size={19} /></Link>
+  return <Link href="/" className="primary-button w-full">대기실로 돌아가기<Icon name="arrow" size={19} /></Link>
 }
 
 function NicknameForm({ onSubmit }: { onSubmit: (nickname: string) => void }) {
@@ -289,8 +290,8 @@ function NicknameForm({ onSubmit }: { onSubmit: (nickname: string) => void }) {
 
   return <form onSubmit={submit} noValidate>
     <div className="field">
-      <label htmlFor="nickname">닉네임</label>
-      <input id="nickname" autoFocus autoComplete="nickname" placeholder="어떻게 불러드릴까요?" value={value} onChange={e => { setValue(e.target.value); setError(undefined) }} aria-invalid={!!error} aria-describedby={error ? 'nickname-error' : 'nickname-help'} />
+      <div className="field-label-row"><label htmlFor="nickname">닉네임</label><span aria-live="polite">{value.length}/12</span></div>
+      <input id="nickname" autoFocus autoComplete="nickname" maxLength={12} placeholder="어떻게 불러드릴까요?" value={value} onChange={e => { setValue(e.target.value); setError(undefined) }} aria-invalid={!!error} aria-describedby={error ? 'nickname-error' : 'nickname-help'} />
       {error ? <p id="nickname-error" className="field-error" role="alert">{error}</p> : <p id="nickname-help" className="field-help">스터디룸에서 사용할 이름 · 최대 12자</p>}
     </div>
     <button className="primary-button w-full" type="submit">스터디룸 입장하기<Icon name="arrow" size={19} /></button>

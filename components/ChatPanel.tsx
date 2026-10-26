@@ -20,6 +20,7 @@ const timeLabel = (m: ChatMessage) => {
 export function ChatPanel({ messages, myUid, isFocusing, onSend }: Props) {
   const [text, setText] = useState('')
   const [isSending, setIsSending] = useState(false)
+  const [sendError, setSendError] = useState('')
   const listRef = useRef<HTMLOListElement>(null)
 
   // 새 메시지가 오면 맨 아래로
@@ -32,11 +33,13 @@ export function ChatPanel({ messages, myUid, isFocusing, onSend }: Props) {
     e.preventDefault()
     if (!text.trim() || isSending) return
     setIsSending(true)
+    setSendError('')
     try {
       await onSend(text)
       setText('')
     } catch (err) {
       console.error('채팅 전송 실패:', err)
+      setSendError('메시지를 보내지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.')
     } finally {
       setIsSending(false)
     }
@@ -57,8 +60,12 @@ export function ChatPanel({ messages, myUid, isFocusing, onSend }: Props) {
     </ol>
     <form className="chat-form" onSubmit={submit}>
       <label htmlFor="chat-input" className="sr-only">메시지</label>
-      <input id="chat-input" value={text} onChange={(e) => setText(e.target.value)} maxLength={CHAT_MAX_LENGTH} placeholder="메시지 입력" autoComplete="off" />
-      <button type="submit" className="primary-button" disabled={!text.trim() || isSending} aria-label="보내기"><Icon name="arrow" size={17} /></button>
+      <div className="chat-input-wrap">
+        <input id="chat-input" value={text} onChange={(e) => { setText(e.target.value); setSendError('') }} maxLength={CHAT_MAX_LENGTH} placeholder="메시지 입력" autoComplete="off" aria-describedby="chat-count chat-error" />
+        <span id="chat-count" className="chat-count">{text.length}/{CHAT_MAX_LENGTH}</span>
+      </div>
+      <button type="submit" className="primary-button" disabled={!text.trim() || isSending} aria-label={isSending ? '메시지 전송 중' : '메시지 보내기'}><Icon name="arrow" size={17} /></button>
     </form>
+    {sendError && <p id="chat-error" className="camera-error" role="alert">{sendError}</p>}
   </section>
 }

@@ -114,13 +114,13 @@ export default function LobbyPage() {
           <div role="tabpanel" id="room-form" aria-labelledby={`${tab}-tab`}>
             <form onSubmit={submit} noValidate>
               <div className="field">
-                <label htmlFor="nickname">닉네임</label>
-                <input ref={nicknameInput} id="nickname" autoComplete="nickname" placeholder="어떻게 불러드릴까요?" value={nickname} onChange={e => { setNicknameDraft(e.target.value); setErrors(old => ({ ...old, nickname: undefined })) }} aria-invalid={!!errors.nickname} aria-describedby={errors.nickname ? 'nickname-error' : 'nickname-help'} disabled={busy} />
+                <div className="field-label-row"><label htmlFor="nickname">닉네임</label><span aria-live="polite">{nickname.length}/12</span></div>
+                <input ref={nicknameInput} id="nickname" autoComplete="nickname" maxLength={12} placeholder="어떻게 불러드릴까요?" value={nickname} onChange={e => { setNicknameDraft(e.target.value); setErrors(old => ({ ...old, nickname: undefined })) }} aria-invalid={!!errors.nickname} aria-describedby={errors.nickname ? 'nickname-error' : 'nickname-help'} disabled={busy} />
                 {errors.nickname ? <p id="nickname-error" className="field-error" role="alert">{errors.nickname}</p> : <p id="nickname-help" className="field-help">스터디룸에서 사용할 이름 · 최대 12자</p>}
               </div>
               <div className="field">
-                <label htmlFor="room-input">{tab === 'create' ? '방 이름' : '방 코드'}</label>
-                <input ref={roomInput} id="room-input" key={tab} autoComplete="off" spellCheck={false} autoCapitalize={tab === 'join' ? 'characters' : 'off'} placeholder={tab === 'create' ? '예: 오늘도 차근차근 공부방' : '예: AB12CD 또는 초대 링크'} value={tab === 'create' ? roomName : code} onChange={e => { if (tab === 'create') setRoomName(e.target.value); else setCode(e.target.value); setErrors(old => ({ ...old, room: undefined })) }} aria-invalid={!!errors.room} aria-describedby={errors.room ? 'room-error' : 'room-help'} disabled={busy} className={tab === 'join' ? 'code-input' : ''} />
+                <div className="field-label-row"><label htmlFor="room-input">{tab === 'create' ? '방 이름' : '방 코드'}</label>{tab === 'create' && <span aria-live="polite">{roomName.length}/30</span>}</div>
+                <input ref={roomInput} id="room-input" key={tab} autoComplete="off" spellCheck={false} autoCapitalize={tab === 'join' ? 'characters' : 'off'} maxLength={tab === 'create' ? 30 : undefined} placeholder={tab === 'create' ? '예: 오늘도 차근차근 공부방' : '예: AB12CD 또는 초대 링크'} value={tab === 'create' ? roomName : code} onChange={e => { if (tab === 'create') setRoomName(e.target.value); else setCode(e.target.value.toUpperCase().replace(/\s/g, '')); setErrors(old => ({ ...old, room: undefined })) }} aria-invalid={!!errors.room} aria-describedby={errors.room ? 'room-error' : 'room-help'} disabled={busy} className={tab === 'join' ? 'code-input' : ''} />
                 {errors.room ? <p id="room-error" className="field-error" role="alert">{errors.room}</p> : <p id="room-help" className="field-help">{tab === 'create' ? '우리만의 공간에 이름을 붙여 주세요 · 최대 30자' : '영문·숫자 6자리 코드나 초대 링크를 입력해 주세요'}</p>}
               </div>
               {tab === 'create' && <div className="field">
@@ -129,13 +129,14 @@ export default function LobbyPage() {
                   {TIMER_PRESETS.map((preset, i) => <option key={preset.label} value={i}>{preset.label}</option>)}
                 </select>
               </div>}
-              <button className="primary-button w-full" type="submit" disabled={disabled}>{busy ? '준비하고 있어요…' : !user ? '연결하고 있어요…' : tab === 'create' ? '스터디룸 만들기' : '스터디룸 입장하기'}<Icon name="arrow" size={19} /></button>
+              <button className="primary-button w-full" type="submit" disabled={disabled} aria-describedby="submit-status">{busy ? '준비하고 있어요…' : !user ? '연결하고 있어요…' : tab === 'create' ? '스터디룸 만들기' : '스터디룸 입장하기'}<Icon name="arrow" size={19} /></button>
+              <span id="submit-status" className="sr-only" role="status" aria-live="polite">{busy ? `${tab === 'create' ? '스터디룸을 만들고' : '스터디룸을 확인하고'} 있습니다.` : !user ? '익명 계정으로 연결하고 있습니다.' : ''}</span>
             </form>
           </div>
           {authError && <p className="field-error" role="alert" style={{ marginTop: 16 }}>{authError}</p>}
         </>}
       </section>
     </div>
-    <div className="lobby-bottom"><Icon name="shield" size={16} /><span>로그인 없이 바로 시작해요. 카메라는 스터디룸에서 원할 때만 켜지고, 영상은 전송되지 않아요.</span></div>
+    <div className="lobby-bottom"><Icon name="shield" size={16} /><span>로그인 없이 바로 시작해요. 카메라는 원할 때만 켜지며, 영상은 서버에 저장되지 않고 방 참여자에게만 P2P로 전달돼요.</span></div>
   </main>
 }

@@ -30,6 +30,9 @@ interface Props {
 // 내 카메라·자세 감지 조작 패널 (영상은 캠 그리드의 내 타일에 표시)
 export function PosturePanel(props: Props) {
   const { metrics, isDetecting, isModelLoading, error, isCalibrated, isCalibrating, calibrationProgress, onCalibrate, filterId, onFilterChange, filterMode, onFilterModeChange, showStats, onToggleStats, shareSnapshots, onShareSnapshotsChange, hasSharedSnapshot, onDeleteSnapshot } = props
+  const confirmDeleteSnapshot = () => {
+    if (window.confirm('현재 공유 중인 자세 사진을 지울까요?')) onDeleteSnapshot()
+  }
 
   return <section className="camera-panel" aria-labelledby="posture-title">
     <div className="timer-heading"><h2 id="posture-title"><Icon name="video" size={19} />내 자세 지킴이</h2>{isDetecting && metrics && !isCalibrating && <span className="panel-score">{Math.round(metrics.postureScore)}점 · {statusText[metrics.status]}</span>}</div>
@@ -67,9 +70,9 @@ export function PosturePanel(props: Props) {
       <label>
         <input type="checkbox" role="switch" checked={shareSnapshots} onChange={e => onShareSnapshotsChange(e.target.checked)} />
         <span className="switch-track" aria-hidden="true" />
-        <span><strong>웃긴 스냅샷 남기기</strong>거북목이 된 순간의 사진이 내 타일에 남아, 카메라를 꺼도 보여요 (최대 1분에 1장)</span>
+        <span><strong>자세 사진 공유하기</strong>거북목이 된 순간의 필터 사진이 내 타일에 남아, 카메라를 꺼도 보여요 (최대 1분에 1장)</span>
       </label>
-      {hasSharedSnapshot && <button className="link-button" onClick={onDeleteSnapshot}>내 스냅샷 지우기</button>}
+      {hasSharedSnapshot && <button className="link-button" onClick={confirmDeleteSnapshot}>공유 사진 지우기</button>}
     </div>
     <button type="button" className="stats-toggle" aria-pressed={showStats} onClick={onToggleStats}>
       <Icon name="info" size={13} />{showStats ? '연결 정보 숨기기' : '연결 정보 보기 (화질·지연 확인)'}
