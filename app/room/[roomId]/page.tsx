@@ -226,7 +226,12 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
       <div className="stage-board">
         <section className={`video-grid grid-${gridSize}`} aria-label="참여자 캠 화면">
           {tiles.map(({ member, isMe, status }) => isMe
-            ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]} micOn={mic.isOn} isSpeaking={isMeSpeaking}>
+            ? <VideoTile key={member.uid} id={member.uid} nickname={member.nickname} isMe status={status} posture={member.posture} cameraOn={detection.isDetecting} snapshotUrl={snapshots[member.uid]} micOn={mic.isOn} isSpeaking={isMeSpeaking} controls={
+                <MediaControls
+                  cameraOn={detection.isDetecting} cameraLoading={detection.isModelLoading} onToggleCamera={detection.toggleDetection}
+                  micOn={mic.isOn} micStarting={mic.isStarting} micError={mic.error} onToggleMic={mic.toggle} isFocusing={isFocusing}
+                />
+              }>
                 <video ref={detection.videoRef} playsInline muted />
                 <canvas ref={detection.canvasRef} />
               </VideoTile>
@@ -237,10 +242,6 @@ export default function StudyRoomPage({ params }: PageProps<'/room/[roomId]'>) {
       </div>
       <aside className="stage-aside">
         <ChatPanel messages={chat.messages} myUid={uid} isFocusing={isFocusing} onSend={chat.send} />
-        <MediaControls
-          cameraOn={detection.isDetecting} cameraLoading={detection.isModelLoading} onToggleCamera={detection.toggleDetection}
-          micOn={mic.isOn} micStarting={mic.isStarting} micError={mic.error} onToggleMic={mic.toggle} isFocusing={isFocusing}
-        />
         <TimerPanel room={room} remainingMs={remainingMs} serverNow={serverNow} />
         <PosturePanel
           metrics={detection.metrics} isDetecting={detection.isDetecting} isModelLoading={detection.isModelLoading} error={detection.error}

@@ -31,6 +31,7 @@ interface Props {
   showStats?: boolean
   micOn?: boolean
   isSpeaking?: boolean
+  controls?: ReactNode // 내 타일 하단의 카메라·마이크 버튼
   children?: ReactNode // 내 타일: 자세 감지용 video/canvas
 }
 
@@ -100,7 +101,7 @@ function SnapshotImage({ src, nickname }: { src: string; nickname: string }) {
   return <img src={src} alt={`${nickname}님의 자세 스냅샷`} className="tile-snapshot" />
 }
 
-export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, getStats, showStats = false, micOn = false, isSpeaking = false, children }: Props) {
+export function VideoTile({ id, nickname, isMe = false, status, posture, cameraOn, snapshotUrl, stream, peerState, getFace, getStats, showStats = false, micOn = false, isSpeaking = false, controls, children }: Props) {
   const showRemoteVideo = !isMe && cameraOn && !!stream && peerState === 'connected'
   const showVideo = isMe ? cameraOn : showRemoteVideo
   const isSlouching = cameraOn && posture === 'danger'
@@ -126,6 +127,7 @@ export function VideoTile({ id, nickname, isMe = false, status, posture, cameraO
       <span className="tile-name"><span className={`tile-mic ${micOn ? 'on' : ''}`} aria-label={micOn ? '마이크 켜짐' : '마이크 꺼짐'}><Icon name={micOn ? 'mic' : 'mic-off'} size={12} /></span>{nickname}{isMe && <em>나</em>}</span>
       <span className={`tile-chip status-${status}`}><span />{statusLabels[status]}</span>
       {postureLabel && cameraOn && <span className={`tile-chip ${postureLabel.className}`}>{postureLabel.text}</span>}
+      {controls}
     </div>
   </article>
 }
