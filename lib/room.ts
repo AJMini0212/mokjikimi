@@ -99,8 +99,11 @@ export async function createRoom(params: {
   workMin: number;
   breakMin: number;
 }): Promise<string> {
-  const workSec = Math.round(params.workMin * 60);
-  const breakSec = Math.round(params.breakMin * 60);
+  if (validateTimerMinutes(params.workMin, "집중") || validateTimerMinutes(params.breakMin, "휴식")) {
+    throw new Error("타이머 시간을 1분에서 180분 사이로 입력해 주세요.");
+  }
+  const workSec = params.workMin * 60;
+  const breakSec = params.breakMin * 60;
   const timer: TimerWrite = {
     mode: "work",
     status: "paused",
@@ -291,6 +294,14 @@ export function parseRoomCode(input: string): string | null {
 // ----------------------------------------------------
 export const NICKNAME_MAX_LENGTH = 12;
 export const ROOM_NAME_MAX_LENGTH = 30;
+export const TIMER_MIN_MINUTES = 1;
+export const TIMER_MAX_MINUTES = 180;
+
+export function validateTimerMinutes(value: number, label: "집중" | "휴식"): string | undefined {
+  if (!Number.isInteger(value) || value < TIMER_MIN_MINUTES || value > TIMER_MAX_MINUTES) {
+    return `${label} 시간은 ${TIMER_MIN_MINUTES}분에서 ${TIMER_MAX_MINUTES}분 사이로 입력해 주세요.`;
+  }
+}
 
 export function validateNickname(value: string): string | undefined {
   if (!value.trim()) return "닉네임을 입력해 주세요.";

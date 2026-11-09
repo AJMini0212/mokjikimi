@@ -7,18 +7,13 @@ import { Icon } from '@/components/Icon'
 import { DeskIllustration } from '@/components/DeskIllustration'
 import { FirebaseSetupNotice } from '@/components/FirebaseSetupNotice'
 import { isFirebaseConfigured } from '@/lib/firebase'
-import { createRoom, parseRoomCode, roomExists, validateNickname, validateRoomCode, validateRoomName } from '@/lib/room'
+import { createRoom, parseRoomCode, roomExists, validateNickname, validateRoomCode, validateRoomName, validateTimerMinutes } from '@/lib/room'
 import { useAnonymousUser } from '@/hooks/useAnonymousUser'
 import { useNickname } from '@/hooks/useNickname'
 
-type Errors = { nickname?: string; room?: string }
+type Errors = { nickname?: string; room?: string; work?: string; break?: string }
 
-// 시연용 짧은 주기도 선택할 수 있도록 제공
-const TIMER_PRESETS = [
-  { label: '25분 집중 · 5분 휴식', workMin: 25, breakMin: 5 },
-  { label: '50분 집중 · 10분 휴식', workMin: 50, breakMin: 10 },
-  { label: '1분 집중 · 1분 휴식 (시연용)', workMin: 1, breakMin: 1 },
-]
+const parseMinutes = (value: string) => /^\d+$/.test(value) ? Number(value) : Number.NaN
 
 export default function LobbyPage() {
   const router = useRouter()
@@ -29,13 +24,16 @@ export default function LobbyPage() {
 
   const [tab, setTab] = useState<'create' | 'join'>('create')
   const [roomName, setRoomName] = useState('')
-  const [presetIndex, setPresetIndex] = useState(0)
+  const [workMin, setWorkMin] = useState('25')
+  const [breakMin, setBreakMin] = useState('5')
   const [code, setCode] = useState('')
   const [errors, setErrors] = useState<Errors>({})
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const nicknameInput = useRef<HTMLInputElement>(null)
   const roomInput = useRef<HTMLInputElement>(null)
+  const workInput = useRef<HTMLInputElement>(null)
+  const breakInput = useRef<HTMLInputElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const createTab = useRef<HTMLButtonElement>(null)
   const joinTab = useRef<HTMLButtonElement>(null)
@@ -58,13 +56,15 @@ export default function LobbyPage() {
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (pending.current || !user) return
-    const next = {
+    const next: Errors = {
       nickname: validateNickname(nickname),
       room: tab === 'create' ? validateRoomName(roomName) : validateRoomCode(code),
+      work: tab === 'create' ? validateTimerMinutes(parseMinutes(workMin), '집중') : undefined,
+      break: tab === 'create' ? validateTimerMinutes(parseMinutes(breakMin), '휴식') : undefined,
     }
     setErrors(next)
-    if (next.nickname || next.room) {
-      ;(next.nickname ? nicknameInput : roomInput).current?.focus()
+    if (next.nickname || next.room || next.work || next.break) {
+      ;(next.nickname ? nicknameInput : next.room ? roomInput : next.work ? workInput : breakInput).current?.focus()
       return
     }
     pending.current = true
@@ -72,8 +72,7 @@ export default function LobbyPage() {
     try {
       let roomCode: string
       if (tab === 'create') {
-        const preset = TIMER_PRESETS[presetIndex]
-        roomCode = await createRoom({ name: roomName.trim(), hostId: user.uid, workMin: preset.workMin, breakMin: preset.breakMin })
+        roomCode = await createRoom({ name: roomName.trim(), hostId: user.uid, workMin: Number(workMin), breakMin: Number(breakMin) })
       } else {
         roomCode = parseRoomCode(code)!
         if (!(await roomExists(roomCode))) throw new Error('방을 찾을 수 없어요. 코드를 다시 확인해 주세요.')
@@ -123,12 +122,18 @@ export default function LobbyPage() {
                 <input ref={roomInput} id="room-input" key={tab} autoComplete="off" spellCheck={false} autoCapitalize={tab === 'join' ? 'characters' : 'off'} maxLength={tab === 'create' ? 30 : undefined} placeholder={tab === 'create' ? '예: 오늘도 차근차근 공부방' : '예: AB12CD 또는 초대 링크'} value={tab === 'create' ? roomName : code} onChange={e => { if (tab === 'create') setRoomName(e.target.value); else setCode(e.target.value.toUpperCase().replace(/\s/g, '')); setErrors(old => ({ ...old, room: undefined })) }} aria-invalid={!!errors.room} aria-describedby={errors.room ? 'room-error' : 'room-help'} disabled={busy} className={tab === 'join' ? 'code-input' : ''} />
                 {errors.room ? <p id="room-error" className="field-error" role="alert">{errors.room}</p> : <p id="room-help" className="field-help">{tab === 'create' ? '우리만의 공간에 이름을 붙여 주세요 · 최대 30자' : '영문·숫자 6자리 코드나 초대 링크를 입력해 주세요'}</p>}
               </div>
-              {tab === 'create' && <div className="field">
-                <label htmlFor="timer-preset">타이머 주기</label>
-                <select id="timer-preset" value={presetIndex} onChange={e => setPresetIndex(Number(e.target.value))} disabled={busy}>
-                  {TIMER_PRESETS.map((preset, i) => <option key={preset.label} value={i}>{preset.label}</option>)}
-                </select>
-              </div>}
+              {tab === 'create' && <fieldset className="duration-fields">
+                <legend>타이머 시간</legend>
+                <div className="field">
+                  <label htmlFor="work-minutes">집중</label>
+                  <div className="duration-input"><input ref={workInput} id="work-minutes" inputMode="numeric" autoComplete="off" maxLength={3} placeholder="25" value={workMin} onChange={e => { setWorkMin(e.target.value.replace(/\D/g, '').slice(0, 3)); setErrors(old => ({ ...old, work: undefined })) }} aria-invalid={!!errors.work} aria-describedby={errors.work || errors.break ? 'timer-error' : 'timer-help'} disabled={busy} /><span>분</span></div>
+                </div>
+                <div className="field">
+                  <label htmlFor="break-minutes">휴식</label>
+                  <div className="duration-input"><input ref={breakInput} id="break-minutes" inputMode="numeric" autoComplete="off" maxLength={3} placeholder="5" value={breakMin} onChange={e => { setBreakMin(e.target.value.replace(/\D/g, '').slice(0, 3)); setErrors(old => ({ ...old, break: undefined })) }} aria-invalid={!!errors.break} aria-describedby={errors.work || errors.break ? 'timer-error' : 'timer-help'} disabled={busy} /><span>분</span></div>
+                </div>
+                {errors.work || errors.break ? <p id="timer-error" className="field-error" role="alert">{errors.work ?? errors.break}</p> : <p id="timer-help" className="field-help">1분에서 180분까지 입력할 수 있어요</p>}
+              </fieldset>}
               <button className="primary-button w-full" type="submit" disabled={disabled} aria-describedby="submit-status">{busy ? '준비하고 있어요…' : !user ? '연결하고 있어요…' : tab === 'create' ? '스터디룸 만들기' : '스터디룸 입장하기'}<Icon name="arrow" size={19} /></button>
               <span id="submit-status" className="sr-only" role="status" aria-live="polite">{busy ? `${tab === 'create' ? '스터디룸을 만들고' : '스터디룸을 확인하고'} 있습니다.` : !user ? '익명 계정으로 연결하고 있습니다.' : ''}</span>
             </form>
